@@ -1,6 +1,10 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "rewrites": [
+    {
+      "source": "/api/:path*",
+      "destination": "/api/proxy?__autoserv_path=:path*"
+    },
     { "source": "/login", "destination": "/" },
     { "source": "/register", "destination": "/" },
     { "source": "/account", "destination": "/" }

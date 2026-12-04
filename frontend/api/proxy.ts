@@ -49,11 +49,23 @@ export default async function handler(
     return;
   }
 
-  const incomingUrl = new URL(request.url ?? "/api", "http://vercel.local");
-  const apiPath = incomingUrl.pathname.replace(/^\/api(?=\/|$)/, "") || "/";
+  const incomingUrl = new URL(request.url ?? "/api/proxy", "http://vercel.local");
+  const proxyPath = incomingUrl.searchParams.get("__autoserv_path");
+  if (proxyPath === null) {
+    sendJson(response, 400, {
+      message: "La ruta de la API no está configurada.",
+    });
+    return;
+  }
+
+  const apiPath = proxyPath
+    ? `/${proxyPath.split("/").map(encodeURIComponent).join("/")}`
+    : "/";
   const upstreamUrl = new URL(backendOrigin.origin);
   upstreamUrl.pathname = apiPath;
-  upstreamUrl.search = incomingUrl.search;
+  const query = new URLSearchParams(incomingUrl.searchParams);
+  query.delete("__autoserv_path");
+  upstreamUrl.search = query.toString();
   const headers = new Headers();
 
   const contentType = request.headers["content-type"];
