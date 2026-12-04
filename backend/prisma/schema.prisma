@@ -21,9 +21,27 @@ enum QuoteStatus {
 
 enum AppointmentStatus {
   REQUESTED
+  PENDING_PAYMENT
   CONFIRMED
   CANCELLED
   COMPLETED
+}
+
+enum DepositPaymentStatus {
+  PENDING
+  CAPTURING
+  CAPTURED
+  REFUNDING
+  REFUNDED
+  FAILED
+  EXPIRED
+}
+
+enum NotificationStatus {
+  PENDING
+  PROCESSING
+  SENT
+  FAILED
 }
 
 enum WorkOrderStatus {
@@ -102,6 +120,7 @@ model QuoteRequestService {
   quoteRequestId    String
   serviceId         String
   basePriceAtRequest Decimal      @db.Decimal(10, 2)
+  durationMinutesAtRequest Int
   quoteRequest      QuoteRequest  @relation(fields: [quoteRequestId], references: [id], onDelete: Cascade)
   service           Service       @relation(fields: [serviceId], references: [id], onDelete: Restrict)
 
@@ -139,6 +158,9 @@ model Appointment {
   mechanic      User?              @relation("AssignedMechanic", fields: [mechanicId], references: [id], onDelete: SetNull)
   services      AppointmentService[]
   workOrder     WorkOrder?
+  payments      AppointmentPayment[]
+  notifications NotificationOutbox[]
+  holdExpiresAt DateTime?
 
   @@index([clientId, startsAt])
   @@index([mechanicId, status, startsAt, endsAt])
@@ -167,4 +189,45 @@ model WorkOrder {
   appointment Appointment    @relation(fields: [appointmentId], references: [id], onDelete: Cascade)
 
   @@index([status, createdAt])
+}
+
+model AppointmentPayment {
+  id               String               @id @default(uuid())
+  appointmentId    String
+  paypalOrderId    String?              @unique
+  paypalCaptureId  String?              @unique
+  captureRequestId String               @unique @default(uuid())
+  refundRequestId  String               @unique @default(uuid())
+  amount           Decimal              @db.Decimal(10, 2)
+  currency         String               @default("MXN") @db.Char(3)
+  status           DepositPaymentStatus @default(PENDING)
+  capturedAt       DateTime?
+  refundedAt       DateTime?
+  failureReason    String?              @db.Text
+  createdAt        DateTime             @default(now())
+  updatedAt        DateTime             @updatedAt
+  appointment      Appointment          @relation(fields: [appointmentId], references: [id], onDelete: Cascade)
+
+  @@index([appointmentId, status])
+}
+
+model NotificationOutbox {
+  id             String             @id @default(uuid())
+  eventKey       String             @unique @db.VarChar(191)
+  appointmentId  String?
+  recipient      String             @db.VarChar(191)
+  subject        String             @db.VarChar(191)
+  textBody       String             @db.Text
+  status         NotificationStatus @default(PENDING)
+  availableAt    DateTime           @default(now())
+  attempts       Int                @default(0)
+  lockedAt       DateTime?
+  sentAt         DateTime?
+  lastError      String?            @db.Text
+  createdAt      DateTime           @default(now())
+  updatedAt      DateTime           @updatedAt
+  appointment    Appointment?       @relation(fields: [appointmentId], references: [id], onDelete: SetNull)
+
+  @@index([status, availableAt])
+  @@index([appointmentId])
 }

@@ -413,6 +413,43 @@ button, a {
   margin-left: 7px;
 }
 
+.service-area-section {
+  display: grid;
+  grid-template-columns: minmax(260px, 0.8fr) minmax(0, 1.2fr);
+  gap: 42px;
+  align-items: center;
+  margin: 0 7.3% 85px;
+  padding: 34px;
+  background: #0c0c0c;
+  border: 1px solid #292929;
+}
+
+.service-area-copy h2 {
+  margin-top: 16px;
+  font-size: clamp(30px, 4vw, 46px);
+}
+
+.service-area-copy p,
+.service-area-copy small {
+  display: block;
+  margin-top: 14px;
+  color: #aaa;
+  font-size: 12px;
+  line-height: 1.8;
+}
+
+.service-area-copy small a {
+  color: #5685ff;
+}
+
+.service-area-map {
+  display: block;
+  width: 100%;
+  min-height: 340px;
+  border: 0;
+  filter: grayscale(0.75) invert(0.9) contrast(0.85);
+}
+
 .appointment-section {
   margin: 0 7.3% 85px;
   padding: 50px;
@@ -589,6 +626,16 @@ button, a {
     padding: 30px 22px;
     align-items: flex-start;
     flex-direction: column;
+  }
+
+  .service-area-section {
+    grid-template-columns: 1fr;
+    margin: 0 6% 60px;
+    padding: 24px 20px;
+  }
+
+  .service-area-map {
+    min-height: 280px;
   }
 
   .appointment-section h2 {

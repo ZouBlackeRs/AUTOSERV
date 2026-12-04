@@ -95,11 +95,47 @@ for the frontend. Both services should be connected to the GitHub repository.
 1. Import the same GitHub repository and set its root directory to `/frontend`.
 2. Set `VITE_API_URL=/api` and set the server-side `BACKEND_API_URL` variable to
    the Railway API's HTTPS origin (without a path).
-3. Deploy. `vercel.json` supports direct visits to the React routes, and the
-   API function forwards `/api/*` requests and session cookies to Railway.
+3. Set `VITE_TURNSTILE_SITE_KEY` to the public site key from Cloudflare
+   Turnstile. In Railway, set the corresponding `TURNSTILE_SECRET_KEY`.
+4. Deploy. `vercel.json` supports direct visits to the React routes, adds
+   browser security headers, and the API function forwards `/api/*` requests
+   and session cookies to Railway.
 
 Never put production secrets in GitHub or in variables prefixed with `VITE_`.
 The `.env` files are ignored by Git.
+
+## Appointments, sandbox payments, and email
+
+The client account can request an appointment only from an accepted quote. The
+API calculates the deposit as 20% of the quoted price, assigns one available
+mechanic, and checks availability again in the booking transaction. Opening
+hours are Monday-Friday 09:00-18:00, Saturday 09:00-14:00, and closed Sunday,
+using `America/Mexico_City`. Service durations are read from the quote-time
+snapshots, with a 15-minute buffer. A selected slot is held for one minute by
+default; `APPOINTMENT_HOLD_MINUTES` can be set from 1 to 15.
+
+Configure these server environment variables before enabling the related
+features:
+
+- `PAYPAL_CLIENT_ID` and `PAYPAL_CLIENT_SECRET`: credentials for a PayPal
+  **Sandbox** app. The integration uses Sandbox only; it does not charge real
+  money.
+- `TURNSTILE_SECRET_KEY`: private Cloudflare Turnstile secret. The matching
+  public `VITE_TURNSTILE_SITE_KEY` belongs in Vercel/frontend configuration and
+  is not a secret.
+- `RESEND_API_KEY` and `EMAIL_FROM`: Resend API key and a sender identity
+  verified with Resend. Email events are persisted in the database outbox and
+  retried asynchronously.
+
+The appointment feature requires at least one account with the `MECHANIC` role.
+Until there is a UI to manage work shifts and absences, mechanics are treated
+as available during the shop's general opening hours except for explicit
+unavailable blocks in `MechanicAvailability`.
+
+Cloudflare Turnstile and browser security headers are configured, but a custom
+domain is needed to put the site behind Cloudflare's proxy/WAF. The service-area
+map is an approximate OpenStreetMap reference for Lázaro Cárdenas; it does not
+request a visitor's device location and is not a real shop address.
 
 ## Useful commands
 

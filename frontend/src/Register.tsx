@@ -1,11 +1,15 @@
 import { useState, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { apiRequest } from "./api";
+import { TurnstileField } from "./TurnstileField";
+import { isTurnstileConfigured } from "./turnstile-config";
 import "./Login.css";
 
 function Register() {
   const [message, setMessage] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [turnstileToken, setTurnstileToken] = useState("");
+  const [challengeResetKey, setChallengeResetKey] = useState(0);
   const navigate = useNavigate();
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -23,6 +27,8 @@ function Register() {
     if (password !== passwordConfirmation) {
       setMessage("Las contraseñas no coinciden.");
       setIsSubmitting(false);
+      setTurnstileToken("");
+      setChallengeResetKey((current) => current + 1);
       return;
     }
 
@@ -32,6 +38,7 @@ function Register() {
         body: JSON.stringify({
           email: formData.get("email"),
           password,
+          turnstileToken,
         }),
       });
       navigate("/account");
@@ -43,6 +50,8 @@ function Register() {
       );
     } finally {
       setIsSubmitting(false);
+      setTurnstileToken("");
+      setChallengeResetKey((current) => current + 1);
     }
   }
 
@@ -99,10 +108,18 @@ function Register() {
             required
           />
 
+          <TurnstileField
+            onTokenChange={setTurnstileToken}
+            resetKey={challengeResetKey}
+          />
           <button
             type="submit"
             className="login-submit"
-            disabled={isSubmitting}
+            disabled={
+              isSubmitting ||
+              (import.meta.env.PROD &&
+                (!isTurnstileConfigured() || !turnstileToken))
+            }
           >
             {isSubmitting ? "CREANDO CUENTA..." : "REGISTRARME"} <span>→</span>
           </button>

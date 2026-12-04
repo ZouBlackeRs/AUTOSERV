@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { ApiError, apiRequest } from "./api";
+import { AppointmentBookingPanel } from "./AppointmentBookingPanel";
 import { formatPrice } from "./format";
+import { TurnstileField } from "./TurnstileField";
+import { isTurnstileConfigured } from "./turnstile-config";
 import "./Dashboard.css";
 
 type UserRole = "CLIENT" | "MECHANIC" | "ADMIN";
@@ -39,7 +42,11 @@ interface QuoteRecord {
   validUntil: string | null;
   client?: { email: string };
   vehicle: VehicleRecord;
-  services: { basePriceAtRequest: string | number; service: ServiceRecord }[];
+  services: {
+    basePriceAtRequest: string | number;
+    durationMinutesAtRequest: number;
+    service: ServiceRecord;
+  }[];
 }
 
 const roleLabels: Record<UserRole, string> = {
@@ -116,7 +123,8 @@ function isQuote(value: unknown): value is QuoteRecord {
         isRecord(item) &&
         isService(item.service) &&
         (typeof item.basePriceAtRequest === "string" ||
-          typeof item.basePriceAtRequest === "number"),
+          typeof item.basePriceAtRequest === "number") &&
+        typeof item.durationMinutesAtRequest === "number",
     ) &&
     (value.client === undefined ||
       (isRecord(value.client) && typeof value.client.email === "string"))
@@ -147,6 +155,8 @@ function Account() {
   const [vehicles, setVehicles] = useState<VehicleRecord[]>([]);
   const [quotes, setQuotes] = useState<QuoteRecord[]>([]);
   const [selectedServices, setSelectedServices] = useState<string[]>([]);
+  const [quoteTurnstileToken, setQuoteTurnstileToken] = useState("");
+  const [quoteChallengeResetKey, setQuoteChallengeResetKey] = useState(0);
   const [editingServiceId, setEditingServiceId] = useState<string | null>(null);
   const [message, setMessage] = useState("");
   const [isLoading, setIsLoading] = useState(true);
@@ -265,6 +275,7 @@ function Account() {
           vehicleId: formData.get("vehicleId"),
           serviceIds: selectedServices,
           description: formData.get("description"),
+          turnstileToken: quoteTurnstileToken,
         }),
       });
       form.reset();
@@ -277,6 +288,8 @@ function Account() {
       );
     } finally {
       setIsSubmitting(false);
+      setQuoteTurnstileToken("");
+      setQuoteChallengeResetKey((current) => current + 1);
     }
   }
 
@@ -529,9 +542,20 @@ function Account() {
                           <label>Describe lo que necesita tu vehículo
                             <textarea name="description" rows={3} maxLength={5000} required />
                           </label>
+                          <TurnstileField
+                            onTokenChange={setQuoteTurnstileToken}
+                            resetKey={quoteChallengeResetKey}
+                          />
                           <button
                             className="dashboard-button"
-                            disabled={isSubmitting || vehicles.length === 0 || selectedServices.length === 0}
+                            disabled={
+                              isSubmitting ||
+                              vehicles.length === 0 ||
+                              selectedServices.length === 0 ||
+                              (import.meta.env.PROD &&
+                                (!isTurnstileConfigured() ||
+                                  !quoteTurnstileToken))
+                            }
                           >
                             SOLICITAR COTIZACIÓN
                           </button>
@@ -549,6 +573,7 @@ function Account() {
                     onDecision={handleQuoteDecision}
                   />
                 </section>
+                <AppointmentBookingPanel quotes={quotes} />
               </>
             )}
 
@@ -699,11 +724,14 @@ function QuoteList({
             </div>
             <p>{quote.description}</p>
             <ul>
-              {quote.services.map(({ service, basePriceAtRequest }) => (
+              {quote.services.map(
+                ({ service, basePriceAtRequest, durationMinutesAtRequest }) => (
                 <li key={service.id}>
-                  {service.name} · Desde {formatPrice(basePriceAtRequest)}
+                  {service.name} · Desde {formatPrice(basePriceAtRequest)} ·{" "}
+                  {durationMinutesAtRequest} min estimados
                 </li>
-              ))}
+                ),
+              )}
             </ul>
             {quote.quotedPrice !== null && (
               <p className="dashboard-quoted-price">

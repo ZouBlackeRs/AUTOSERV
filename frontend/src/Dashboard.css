@@ -300,6 +300,35 @@
   border-top: 1px solid #292929;
 }
 
+.dashboard-booking-form {
+  max-width: 640px;
+}
+
+.dashboard-appointment {
+  align-items: flex-start;
+}
+
+.dashboard-appointment > div {
+  flex: 1;
+}
+
+.dashboard-checkout {
+  display: block;
+}
+
+.dashboard-checkout > span {
+  margin-bottom: 16px;
+}
+
+.turnstile-widget {
+  min-height: 65px;
+}
+
+.paypal-checkout {
+  min-height: 46px;
+  max-width: 420px;
+}
+
 .dashboard-message,
 .dashboard-notice {
   margin: 18px 0;

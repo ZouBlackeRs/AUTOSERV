@@ -82,6 +82,7 @@ function HomePage() {
           <a href="#inicio">INICIO</a>
           <a href="#nosotros">NOSOTROS</a>
           <a href="#servicios">SERVICIOS</a>
+          <a href="#zona">ZONA</a>
           <a href="#contacto">CONTACTO</a>
         </nav>
 
@@ -214,6 +215,46 @@ function HomePage() {
           vehículo, diagnóstico y refacciones; el precio final se confirma en
           una cotización.
         </p>
+      </section>
+
+      <section className="service-area-section" id="zona">
+        <div className="service-area-copy">
+          <span className="eyebrow">
+            <span className="blue-line"></span>
+            ÁREA DE ATENCIÓN
+          </span>
+          <h2>LÁZARO CÁRDENAS, MICHOACÁN</h2>
+          <p>
+            Atendemos la zona de Lázaro Cárdenas. El punto del mapa es solo una
+            referencia ficticia en el centro de la ciudad, no es una dirección
+            de taller. No solicitamos la ubicación de tu dispositivo.
+          </p>
+          <a
+            href="https://www.openstreetmap.org/?mlat=17.9595&mlon=-102.1987#map=12/17.9595/-102.1987"
+            target="_blank"
+            rel="noreferrer"
+            className="service-link"
+          >
+            EXPLORAR MAPA <span>↗</span>
+          </a>
+          <small>
+            Mapa ©{" "}
+            <a
+              href="https://www.openstreetmap.org/copyright"
+              target="_blank"
+              rel="noreferrer"
+            >
+              OpenStreetMap contributors
+            </a>
+          </small>
+        </div>
+        <iframe
+          className="service-area-map"
+          title="Mapa aproximado del área de servicio en Lázaro Cárdenas"
+          src="https://www.openstreetmap.org/export/embed.html?bbox=-102.30%2C17.84%2C-102.09%2C18.08&layer=mapnik&marker=17.9595%2C-102.1987"
+          loading="lazy"
+          referrerPolicy="no-referrer-when-downgrade"
+        />
       </section>
 
       <section className="appointment-section" id="cita">

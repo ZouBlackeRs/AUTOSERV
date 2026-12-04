@@ -15,6 +15,7 @@ import { AuthCredentialsDto } from './dto/auth-credentials.dto.js';
 import type { AuthenticatedRequest } from './auth.types.js';
 import { AuthService } from './auth.service.js';
 import { JwtAuthGuard } from './jwt-auth.guard.js';
+import { TurnstileService } from '../security/turnstile.service.js';
 
 const SESSION_COOKIE = 'autoserv_session';
 const SESSION_MAX_AGE = 8 * 60 * 60 * 1000;
@@ -24,6 +25,7 @@ export class AuthController {
   constructor(
     private readonly authService: AuthService,
     private readonly config: ConfigService,
+    private readonly turnstile: TurnstileService,
   ) {}
 
   @Post('register')
@@ -31,6 +33,7 @@ export class AuthController {
     @Body() credentials: AuthCredentialsDto,
     @Res({ passthrough: true }) response: Response,
   ) {
+    await this.turnstile.verify(credentials.turnstileToken);
     const session = await this.authService.register(
       credentials.email,
       credentials.password,
@@ -45,6 +48,7 @@ export class AuthController {
     @Body() credentials: AuthCredentialsDto,
     @Res({ passthrough: true }) response: Response,
   ) {
+    await this.turnstile.verify(credentials.turnstileToken);
     const session = await this.authService.login(
       credentials.email,
       credentials.password,

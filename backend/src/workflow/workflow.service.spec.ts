@@ -2,10 +2,12 @@ import { NotFoundException } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { PrismaService } from '../database/prisma.service.js';
+import { NotificationsService } from '../notifications/notifications.service.js';
 import { WorkflowService } from './workflow.service.js';
 
 describe('WorkflowService', () => {
   const prismaMock = {
+    $transaction: vi.fn(),
     vehicle: {
       findFirst: vi.fn(),
     },
@@ -16,14 +18,21 @@ describe('WorkflowService', () => {
       create: vi.fn(),
     },
   };
+  const notificationsMock = {
+    enqueue: vi.fn(),
+  };
   let workflowService: WorkflowService;
 
   beforeEach(async () => {
     vi.clearAllMocks();
+    prismaMock.$transaction.mockImplementation(
+      (callback: (tx: typeof prismaMock) => unknown) => callback(prismaMock),
+    );
     const moduleRef = await Test.createTestingModule({
       providers: [
         WorkflowService,
         { provide: PrismaService, useValue: prismaMock },
+        { provide: NotificationsService, useValue: notificationsMock },
       ],
     }).compile();
     workflowService = moduleRef.get(WorkflowService);
@@ -42,16 +51,26 @@ describe('WorkflowService', () => {
 
     expect(prismaMock.vehicle.findFirst).toHaveBeenCalledWith({
       where: { id: 'vehicle-id', clientId: 'client-id' },
-      select: { id: true },
+      select: {
+        id: true,
+        make: true,
+        model: true,
+        client: { select: { email: true } },
+      },
     });
     expect(prismaMock.service.findMany).not.toHaveBeenCalled();
     expect(prismaMock.quoteRequest.create).not.toHaveBeenCalled();
   });
 
   it('creates a quote only for the selected active services', async () => {
-    prismaMock.vehicle.findFirst.mockResolvedValue({ id: 'vehicle-id' });
+    prismaMock.vehicle.findFirst.mockResolvedValue({
+      id: 'vehicle-id',
+      make: 'Toyota',
+      model: 'Corolla',
+      client: { email: 'cliente@example.com' },
+    });
     prismaMock.service.findMany.mockResolvedValue([
-      { id: 'service-id', basePrice: 450 },
+      { id: 'service-id', basePrice: 450, durationMinutes: 60 },
     ]);
     prismaMock.quoteRequest.create.mockResolvedValue({ id: 'quote-id' });
 
@@ -63,7 +82,7 @@ describe('WorkflowService', () => {
 
     expect(prismaMock.service.findMany).toHaveBeenCalledWith({
       where: { id: { in: ['service-id'] }, active: true },
-      select: { id: true, basePrice: true },
+      select: { id: true, basePrice: true, durationMinutes: true },
     });
     expect(prismaMock.quoteRequest.create).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -74,6 +93,7 @@ describe('WorkflowService', () => {
             create: [
               {
                 basePriceAtRequest: 450,
+                durationMinutesAtRequest: 60,
                 service: { connect: { id: 'service-id' } },
               },
             ],

@@ -5,6 +5,7 @@ import {
   IsArray,
   IsString,
   IsUUID,
+  IsOptional,
   MaxLength,
 } from 'class-validator';
 
@@ -22,4 +23,9 @@ export class CreateQuoteDto {
   @IsString()
   @MaxLength(5000)
   description!: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(2048)
+  turnstileToken?: string;
 }

@@ -6,6 +6,7 @@ import {
 } from '@nestjs/common';
 import { Prisma, QuoteStatus } from '@prisma/client';
 import { PrismaService } from '../database/prisma.service.js';
+import { NotificationsService } from '../notifications/notifications.service.js';
 import { CreateQuoteDto } from './dto/create-quote.dto.js';
 import { CreateServiceDto, UpdateServiceDto } from './dto/create-service.dto.js';
 import { CreateVehicleDto } from './dto/create-vehicle.dto.js';
@@ -13,7 +14,10 @@ import { OfferQuoteDto } from './dto/offer-quote.dto.js';
 
 @Injectable()
 export class WorkflowService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly notifications: NotificationsService,
+  ) {}
 
   listActiveServices() {
     return this.prisma.service.findMany({
@@ -150,7 +154,12 @@ export class WorkflowService {
 
     const vehicle = await this.prisma.vehicle.findFirst({
       where: { id: data.vehicleId, clientId },
-      select: { id: true },
+      select: {
+        id: true,
+        make: true,
+        model: true,
+        client: { select: { email: true } },
+      },
     });
     if (!vehicle) {
       throw new NotFoundException(
@@ -160,7 +169,7 @@ export class WorkflowService {
 
     const services = await this.prisma.service.findMany({
       where: { id: { in: data.serviceIds }, active: true },
-      select: { id: true, basePrice: true },
+      select: { id: true, basePrice: true, durationMinutes: true },
     });
     if (services.length !== data.serviceIds.length) {
       throw new BadRequestException(
@@ -168,22 +177,35 @@ export class WorkflowService {
       );
     }
 
-    return this.prisma.quoteRequest.create({
-      data: {
-        clientId,
-        vehicleId: vehicle.id,
-        description,
-        services: {
-          create: services.map((service) => ({
-            basePriceAtRequest: service.basePrice,
-            service: { connect: { id: service.id } },
-          })),
+    return this.prisma.$transaction(async (tx) => {
+      const quote = await tx.quoteRequest.create({
+        data: {
+          clientId,
+          vehicleId: vehicle.id,
+          description,
+          services: {
+            create: services.map((service) => ({
+              basePriceAtRequest: service.basePrice,
+              durationMinutesAtRequest: service.durationMinutes,
+              service: { connect: { id: service.id } },
+            })),
+          },
         },
-      },
-      include: {
-        vehicle: true,
-        services: { include: { service: true } },
-      },
+        include: {
+          vehicle: true,
+          services: { include: { service: true } },
+        },
+      });
+      await this.notifications.enqueue(tx, {
+        eventKey: `quote:requested:${quote.id}`,
+        recipient: vehicle.client.email,
+        subject: 'Recibimos tu solicitud de cotización',
+        textBody: [
+          `Recibimos tu solicitud para ${vehicle.make} ${vehicle.model}.`,
+          'El equipo de AutoServ revisará los detalles y enviará una cotización a tu cuenta.',
+        ].join('\n'),
+      });
+      return quote;
     });
   }
 
@@ -206,44 +228,61 @@ export class WorkflowService {
       );
     }
 
-    const updated = await this.prisma.quoteRequest.updateMany({
-      where: { id, status: QuoteStatus.PENDING },
-      data: {
-        status: QuoteStatus.QUOTED,
-        quotedPrice: data.quotedPrice,
-        adminNotes: data.adminNotes?.trim() || null,
-        validUntil,
-        quotedById: adminId,
-      },
-    });
-
-    if (updated.count === 0) {
-      const quote = await this.prisma.quoteRequest.findUnique({
-        where: { id },
-        select: { id: true },
+    return this.prisma.$transaction(async (tx) => {
+      const updated = await tx.quoteRequest.updateMany({
+        where: { id, status: QuoteStatus.PENDING },
+        data: {
+          status: QuoteStatus.QUOTED,
+          quotedPrice: data.quotedPrice,
+          adminNotes: data.adminNotes?.trim() || null,
+          validUntil,
+          quotedById: adminId,
+        },
       });
-      if (!quote) {
+
+      if (updated.count === 0) {
+        const quote = await tx.quoteRequest.findUnique({
+          where: { id },
+          select: { id: true },
+        });
+        if (!quote) {
+          throw new NotFoundException(
+            'No se encontró la solicitud de cotización.',
+          );
+        }
+        throw new ConflictException(
+          'Solo se pueden cotizar solicitudes pendientes.',
+        );
+      }
+
+      const result = await tx.quoteRequest.findUnique({
+        where: { id },
+        include: {
+          client: { select: { id: true, email: true } },
+          vehicle: true,
+          services: { include: { service: true } },
+        },
+      });
+      if (!result) {
         throw new NotFoundException(
           'No se encontró la solicitud de cotización.',
         );
       }
-      throw new ConflictException(
-        'Solo se pueden cotizar solicitudes pendientes.',
-      );
-    }
-
-    const result = await this.prisma.quoteRequest.findUnique({
-      where: { id },
-      include: {
-        client: { select: { id: true, email: true } },
-        vehicle: true,
-        services: { include: { service: true } },
-      },
+      await this.notifications.enqueue(tx, {
+        eventKey: `quote:offered:${result.id}`,
+        recipient: result.client.email,
+        subject: 'Tu cotización de AutoServ está lista',
+        textBody: [
+          `Tu cotización para ${result.vehicle.make} ${result.vehicle.model} ya está lista.`,
+          `Importe: $${data.quotedPrice.toFixed(2)} MXN.`,
+          validUntil
+            ? `Vigente hasta: ${validUntil.toISOString()}.`
+            : 'No se indicó una fecha de vencimiento.',
+          'Entra a tu cuenta de AutoServ para revisar y responder.',
+        ].join('\n'),
+      });
+      return result;
     });
-    if (!result) {
-      throw new NotFoundException('No se encontró la solicitud de cotización.');
-    }
-    return result;
   }
 
   async decideQuote(
@@ -251,41 +290,58 @@ export class WorkflowService {
     clientId: string,
     decision: 'ACCEPTED' | 'DECLINED',
   ) {
-    const updated = await this.prisma.quoteRequest.updateMany({
-      where: {
-        id,
-        clientId,
-        status: QuoteStatus.QUOTED,
-        OR: [{ validUntil: null }, { validUntil: { gte: new Date() } }],
-      },
-      data: { status: decision },
-    });
-
-    if (updated.count === 0) {
-      const quote = await this.prisma.quoteRequest.findFirst({
-        where: { id, clientId },
-        select: { id: true },
+    return this.prisma.$transaction(async (tx) => {
+      const updated = await tx.quoteRequest.updateMany({
+        where: {
+          id,
+          clientId,
+          status: QuoteStatus.QUOTED,
+          OR: [{ validUntil: null }, { validUntil: { gte: new Date() } }],
+        },
+        data: { status: decision },
       });
-      if (!quote) {
+
+      if (updated.count === 0) {
+        const quote = await tx.quoteRequest.findFirst({
+          where: { id, clientId },
+          select: { id: true },
+        });
+        if (!quote) {
+          throw new NotFoundException(
+            'No se encontró la solicitud de cotización.',
+          );
+        }
+        throw new ConflictException(
+          'La cotización no está disponible para responder.',
+        );
+      }
+
+      const result = await tx.quoteRequest.findFirst({
+        where: { id, clientId },
+        include: {
+          client: { select: { email: true } },
+          vehicle: true,
+          services: { include: { service: true } },
+        },
+      });
+      if (!result) {
         throw new NotFoundException(
           'No se encontró la solicitud de cotización.',
         );
       }
-      throw new ConflictException(
-        'La cotización no está disponible para responder.',
-      );
-    }
-
-    const result = await this.prisma.quoteRequest.findFirst({
-      where: { id, clientId },
-      include: {
-        vehicle: true,
-        services: { include: { service: true } },
-      },
+      await this.notifications.enqueue(tx, {
+        eventKey: `quote:decision:${result.id}:${decision}`,
+        recipient: result.client.email,
+        subject: 'Tu respuesta a la cotización fue registrada',
+        textBody: [
+          `Registramos tu decisión: ${decision === 'ACCEPTED' ? 'aceptada' : 'rechazada'}.`,
+          `Vehículo: ${result.vehicle.make} ${result.vehicle.model}.`,
+          decision === 'ACCEPTED'
+            ? 'Ahora puedes seleccionar horario y pagar el apartado para reservar.'
+            : 'Si necesitas otro servicio, puedes solicitar una nueva cotización.',
+        ].join('\n'),
+      });
+      return result;
     });
-    if (!result) {
-      throw new NotFoundException('No se encontró la solicitud de cotización.');
-    }
-    return result;
   }
 }

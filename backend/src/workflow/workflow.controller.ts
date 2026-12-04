@@ -20,10 +20,14 @@ import { CreateVehicleDto } from './dto/create-vehicle.dto.js';
 import { DecideQuoteDto } from './dto/decide-quote.dto.js';
 import { OfferQuoteDto } from './dto/offer-quote.dto.js';
 import { WorkflowService } from './workflow.service.js';
+import { TurnstileService } from '../security/turnstile.service.js';
 
 @Controller()
 export class WorkflowController {
-  constructor(private readonly workflow: WorkflowService) {}
+  constructor(
+    private readonly workflow: WorkflowService,
+    private readonly turnstile: TurnstileService,
+  ) {}
 
   @Get('services')
   listActiveServices() {
@@ -81,10 +85,11 @@ export class WorkflowController {
   @Post('quotes')
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.CLIENT)
-  createQuote(
+  async createQuote(
     @Req() request: AuthenticatedRequest,
     @Body() data: CreateQuoteDto,
   ) {
+    await this.turnstile.verify(data.turnstileToken);
     return this.workflow.createQuote(request.authUser.sub, data);
   }
 
