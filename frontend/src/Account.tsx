@@ -265,11 +265,11 @@ function Account() {
   async function handleCreateQuote(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setIsSubmitting(true);
-    setMessage("");
+    setMessage("Enviando tu solicitud de cotización...");
     const form = event.currentTarget;
     const formData = new FormData(form);
     try {
-      await apiRequest("/quotes", {
+      const result = await apiRequest("/quotes", {
         method: "POST",
         body: JSON.stringify({
           vehicleId: formData.get("vehicleId"),
@@ -278,10 +278,18 @@ function Account() {
           turnstileToken: quoteTurnstileToken,
         }),
       });
+      if (!isQuote(result)) {
+        throw new Error("El servidor devolvió una cotización inválida.");
+      }
+      setQuotes((current) => [
+        result,
+        ...current.filter((quote) => quote.id !== result.id),
+      ]);
       form.reset();
       setSelectedServices([]);
-      await refreshData();
-      setMessage("Solicitud enviada. El equipo revisará tu cotización.");
+      setMessage(
+        "Solicitud enviada. No se realiza un cobro por cotizar. Cuando el administrador prepare y aceptes la cotización, podrás elegir un horario y pagar el apartado del 20 % con PayPal Sandbox.",
+      );
     } catch (error) {
       setMessage(
         error instanceof Error ? error.message : "No se envió la solicitud.",
@@ -557,7 +565,9 @@ function Account() {
                                   !quoteTurnstileToken))
                             }
                           >
-                            SOLICITAR COTIZACIÓN
+                            {isSubmitting
+                              ? "ENVIANDO SOLICITUD..."
+                              : "SOLICITAR COTIZACIÓN"}
                           </button>
                         </>
                       )}

@@ -1,6 +1,7 @@
 const API_BASE_URL = (
   import.meta.env.VITE_API_URL || "http://localhost:3000"
 ).replace(/\/+$/, "");
+const REQUEST_TIMEOUT_MS = 20_000;
 
 export class ApiError extends Error {
   readonly status: number;
@@ -30,8 +31,15 @@ export async function apiRequest(
       ...options,
       headers,
       credentials: "include",
+      signal: options.signal ?? AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
   } catch (error) {
+    if (error instanceof Error && error.name === "TimeoutError") {
+      throw new Error(
+        "El servidor tardó demasiado en responder. Revisa tu conexión e inténtalo de nuevo.",
+        { cause: error },
+      );
+    }
     if (error instanceof Error) {
       throw new Error("No se pudo conectar con el servidor de AutoServ.", {
         cause: error,
