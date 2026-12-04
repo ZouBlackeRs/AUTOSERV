@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 
-const allowedMethods = new Set(["GET", "POST"]);
+const allowedMethods = new Set(["GET", "POST", "PATCH"]);
 
 export default async function handler(
   request: IncomingMessage & { body?: unknown },
@@ -8,7 +8,7 @@ export default async function handler(
 ): Promise<void> {
   const method = request.method ?? "GET";
   if (!allowedMethods.has(method)) {
-    response.setHeader("Allow", "GET, POST");
+    response.setHeader("Allow", "GET, POST, PATCH");
     sendJson(response, 405, { message: "Método no permitido." });
     return;
   }
