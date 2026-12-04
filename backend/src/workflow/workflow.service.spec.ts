@@ -50,7 +50,9 @@ describe('WorkflowService', () => {
 
   it('creates a quote only for the selected active services', async () => {
     prismaMock.vehicle.findFirst.mockResolvedValue({ id: 'vehicle-id' });
-    prismaMock.service.findMany.mockResolvedValue([{ id: 'service-id' }]);
+    prismaMock.service.findMany.mockResolvedValue([
+      { id: 'service-id', basePrice: 450 },
+    ]);
     prismaMock.quoteRequest.create.mockResolvedValue({ id: 'quote-id' });
 
     await workflowService.createQuote('client-id', {
@@ -61,7 +63,7 @@ describe('WorkflowService', () => {
 
     expect(prismaMock.service.findMany).toHaveBeenCalledWith({
       where: { id: { in: ['service-id'] }, active: true },
-      select: { id: true },
+      select: { id: true, basePrice: true },
     });
     expect(prismaMock.quoteRequest.create).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -70,7 +72,10 @@ describe('WorkflowService', () => {
           vehicleId: 'vehicle-id',
           services: {
             create: [
-              { service: { connect: { id: 'service-id' } } },
+              {
+                basePriceAtRequest: 450,
+                service: { connect: { id: 'service-id' } },
+              },
             ],
           },
         }),

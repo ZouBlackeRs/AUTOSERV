@@ -165,6 +165,26 @@
   gap: 16px;
 }
 
+.dashboard-service-item {
+  flex-wrap: wrap;
+}
+
+.dashboard-service-summary {
+  flex: 1 1 240px;
+}
+
+.dashboard-service-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.dashboard-service-editor {
+  flex: 1 1 100%;
+  max-width: 760px;
+  margin-bottom: 0;
+}
+
 .dashboard-item strong,
 .dashboard-item span,
 .dashboard-quote-heading strong,
@@ -259,6 +279,19 @@
 
 .dashboard-quoted-price strong {
   color: #fff;
+}
+
+.dashboard-pricing-note {
+  max-width: 760px;
+  margin: -6px 0 18px;
+  color: #999;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.quote-status-expired {
+  color: #ffaaaa;
+  background: #351919;
 }
 
 .dashboard-offer-form {

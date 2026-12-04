@@ -372,6 +372,34 @@ button, a {
   min-height: 68px;
 }
 
+.service-price,
+.service-duration {
+  display: block;
+}
+
+.service-price {
+  margin-top: 16px;
+  color: #fff;
+  font-size: 15px;
+}
+
+.service-duration {
+  margin-top: 6px;
+  color: #929292;
+  font-size: 11px;
+}
+
+.catalog-message,
+.catalog-pricing-note {
+  color: #929292;
+  font-size: 12px;
+  line-height: 1.8;
+}
+
+.catalog-pricing-note {
+  margin-top: 22px;
+}
+
 .service-link {
   display: inline-block;
   margin-top: 22px;

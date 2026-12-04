@@ -1,34 +1,75 @@
-
+import { useEffect, useState } from "react";
 import { Link, Route, Routes } from "react-router-dom";
 import Account from "./Account";
 import Login from "./Login";
 import Register from "./Register";
+import { apiRequest } from "./api";
+import { formatPrice } from "./format";
 
-const services = [
-  {
-    number: "01",
-    title: "Mantenimiento preventivo",
-    description:
-      "Cuida el rendimiento de tu vehículo mediante revisiones y mantenimiento periódico.",
-    icon: "⚙",
-  },
-  {
-    number: "02",
-    title: "Diagnóstico automotriz",
-    description:
-      "Identificamos posibles fallas para ayudarte a tomar mejores decisiones sobre tu vehículo.",
-    icon: "⌕",
-  },
-  {
-    number: "03",
-    title: "Reparación mecánica",
-    description:
-      "Atención a problemas mecánicos con seguimiento de los trabajos realizados.",
-    icon: "🔧",
-  },
-];
+interface CatalogService {
+  id: string;
+  name: string;
+  description: string;
+  basePrice: string | number;
+  durationMinutes: number;
+  active: boolean;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+
+function isCatalogService(value: unknown): value is CatalogService {
+  if (!isRecord(value)) return false;
+  return (
+    typeof value.id === "string" &&
+    typeof value.name === "string" &&
+    typeof value.description === "string" &&
+    (typeof value.basePrice === "string" ||
+      typeof value.basePrice === "number") &&
+    typeof value.durationMinutes === "number" &&
+    typeof value.active === "boolean"
+  );
+}
+
+function parseCatalog(value: unknown): CatalogService[] {
+  if (!Array.isArray(value) || !value.every(isCatalogService)) {
+    throw new Error("El servidor devolvió datos inválidos para el catálogo.");
+  }
+  return value;
+}
 
 function HomePage() {
+  const [services, setServices] = useState<CatalogService[]>([]);
+  const [catalogError, setCatalogError] = useState("");
+  const [isLoadingCatalog, setIsLoadingCatalog] = useState(true);
+
+  useEffect(() => {
+    let active = true;
+
+    async function loadCatalog() {
+      try {
+        const result = parseCatalog(await apiRequest("/services"));
+        if (active) setServices(result);
+      } catch (error) {
+        if (active) {
+          setCatalogError(
+            error instanceof Error
+              ? error.message
+              : "No se pudo cargar el catálogo de servicios.",
+          );
+        }
+      } finally {
+        if (active) setIsLoadingCatalog(false);
+      }
+    }
+
+    void loadCatalog();
+    return () => {
+      active = false;
+    };
+  }, []);
+
   return (
     <main>
       <header className="header">
@@ -133,27 +174,46 @@ function HomePage() {
           </div>
 
           <p>
-            Conoce las opciones de atención disponibles para el
-            mantenimiento y reparación de tu vehículo.
+            Consulta servicios y precios iniciales. El importe final se confirma
+            mediante una cotización para tu vehículo.
           </p>
         </div>
 
         <div className="services-grid">
-          {services.map((service) => (
-            <article className="service-card" key={service.number}>
-              <div className="service-top">
-                <span className="service-icon">{service.icon}</span>
-                <span className="service-number">{service.number}</span>
-              </div>
+          {isLoadingCatalog ? (
+            <p className="catalog-message" role="status">Cargando servicios...</p>
+          ) : catalogError ? (
+            <p className="catalog-message" role="alert">{catalogError}</p>
+          ) : services.length === 0 ? (
+            <p className="catalog-message">No hay servicios publicados por el momento.</p>
+          ) : (
+            services.map((service, index) => (
+              <article className="service-card" key={service.id}>
+                <div className="service-top">
+                  <span className="service-icon">⚙</span>
+                  <span className="service-number">
+                    {String(index + 1).padStart(2, "0")}
+                  </span>
+                </div>
 
-              <h3>{service.title}</h3>
-              <p>{service.description}</p>
-              <a href="#cita" className="service-link">
-                MÁS INFORMACIÓN <span>↗</span>
-              </a>
-            </article>
-          ))}
+                <h3>{service.name}</h3>
+                <p>{service.description}</p>
+                <strong className="service-price">Desde {formatPrice(service.basePrice)}</strong>
+                <small className="service-duration">
+                  {service.durationMinutes} min estimados
+                </small>
+                <Link to="/register" className="service-link">
+                  SOLICITAR COTIZACIÓN <span>↗</span>
+                </Link>
+              </article>
+            ))
+          )}
         </div>
+        <p className="catalog-pricing-note">
+          Precios iniciales de referencia en MXN. Pueden variar según el
+          vehículo, diagnóstico y refacciones; el precio final se confirma en
+          una cotización.
+        </p>
       </section>
 
       <section className="appointment-section" id="cita">

@@ -23,7 +23,9 @@ hashes, never plaintext passwords.
    database URLs, and replace `JWT_SECRET` with a random secret. Do not commit
    `.env`.
 5. From this directory, generate the Prisma client and apply the checked-in
-   database migrations:
+   database migrations. The catalog migration adds initial reference-price
+   services when they are not already present and preserves each service's
+   price at the time a quote is requested:
 
    ```powershell
    npm run db:generate
@@ -47,8 +49,10 @@ password in source control or send it through chat.
 The administrator area is available after signing in with an `ADMIN` account.
 Client registrations go to the client area, where they can register a vehicle,
 request a quote for catalog services, and accept or decline an administrator's
-quote. The administrator manages the service catalog and responds to pending
-requests.
+quote. The administrator manages service names, descriptions, reference prices,
+and availability, and responds to pending requests. Catalog prices are
+illustrative MXN starting prices; validate them against the shop's real costs
+and local market before treating them as final.
 
 ## Authentication API
 

@@ -160,7 +160,7 @@ export class WorkflowService {
 
     const services = await this.prisma.service.findMany({
       where: { id: { in: data.serviceIds }, active: true },
-      select: { id: true },
+      select: { id: true, basePrice: true },
     });
     if (services.length !== data.serviceIds.length) {
       throw new BadRequestException(
@@ -174,8 +174,9 @@ export class WorkflowService {
         vehicleId: vehicle.id,
         description,
         services: {
-          create: data.serviceIds.map((serviceId) => ({
-            service: { connect: { id: serviceId } },
+          create: services.map((service) => ({
+            basePriceAtRequest: service.basePrice,
+            service: { connect: { id: service.id } },
           })),
         },
       },

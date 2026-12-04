@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { ApiError, apiRequest } from "./api";
+import { formatPrice } from "./format";
 import "./Dashboard.css";
 
 type UserRole = "CLIENT" | "MECHANIC" | "ADMIN";
@@ -38,7 +39,7 @@ interface QuoteRecord {
   validUntil: string | null;
   client?: { email: string };
   vehicle: VehicleRecord;
-  services: { service: ServiceRecord }[];
+  services: { basePriceAtRequest: string | number; service: ServiceRecord }[];
 }
 
 const roleLabels: Record<UserRole, string> = {
@@ -111,7 +112,11 @@ function isQuote(value: unknown): value is QuoteRecord {
     (typeof value.validUntil === "string" || value.validUntil === null) &&
     Array.isArray(value.services) &&
     value.services.every(
-      (item) => isRecord(item) && isService(item.service),
+      (item) =>
+        isRecord(item) &&
+        isService(item.service) &&
+        (typeof item.basePriceAtRequest === "string" ||
+          typeof item.basePriceAtRequest === "number"),
     ) &&
     (value.client === undefined ||
       (isRecord(value.client) && typeof value.client.email === "string"))
@@ -129,11 +134,11 @@ function parseList<T>(
   return value;
 }
 
-function formatPrice(price: string | number): string {
-  return new Intl.NumberFormat("es-MX", {
-    style: "currency",
-    currency: "MXN",
-  }).format(Number(price));
+function formatDateTime(value: string): string {
+  return new Intl.DateTimeFormat("es-MX", {
+    dateStyle: "medium",
+    timeStyle: "short",
+  }).format(new Date(value));
 }
 
 function Account() {
@@ -142,6 +147,7 @@ function Account() {
   const [vehicles, setVehicles] = useState<VehicleRecord[]>([]);
   const [quotes, setQuotes] = useState<QuoteRecord[]>([]);
   const [selectedServices, setSelectedServices] = useState<string[]>([]);
+  const [editingServiceId, setEditingServiceId] = useState<string | null>(null);
   const [message, setMessage] = useState("");
   const [isLoading, setIsLoading] = useState(true);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -300,6 +306,38 @@ function Account() {
     }
   }
 
+  async function handleUpdateService(
+    event: FormEvent<HTMLFormElement>,
+    serviceId: string,
+  ) {
+    event.preventDefault();
+    setIsSubmitting(true);
+    setMessage("");
+    const formData = new FormData(event.currentTarget);
+    try {
+      await apiRequest(`/services/manage/${serviceId}`, {
+        method: "PATCH",
+        body: JSON.stringify({
+          name: formData.get("name"),
+          description: formData.get("description"),
+          basePrice: Number(formData.get("basePrice")),
+          durationMinutes: Number(formData.get("durationMinutes")),
+        }),
+      });
+      setEditingServiceId(null);
+      await refreshData();
+      setMessage("Servicio actualizado.");
+    } catch (error) {
+      setMessage(
+        error instanceof Error
+          ? error.message
+          : "No se pudo actualizar el servicio.",
+      );
+    } finally {
+      setIsSubmitting(false);
+    }
+  }
+
   async function handleOfferQuote(
     event: FormEvent<HTMLFormElement>,
     quoteId: string,
@@ -308,12 +346,17 @@ function Account() {
     setIsSubmitting(true);
     setMessage("");
     const formData = new FormData(event.currentTarget);
+    const validUntilValue = formData.get("validUntil");
     try {
       await apiRequest(`/quotes/${quoteId}/offer`, {
         method: "PATCH",
         body: JSON.stringify({
           quotedPrice: Number(formData.get("quotedPrice")),
           adminNotes: formData.get("adminNotes"),
+          validUntil:
+            typeof validUntilValue === "string" && validUntilValue
+              ? new Date(validUntilValue).toISOString()
+              : undefined,
         }),
       });
       await refreshData();
@@ -438,6 +481,11 @@ function Account() {
 
                 <section className="dashboard-panel">
                   <h2>CATÁLOGO Y SOLICITUD DE COTIZACIÓN</h2>
+                  <p className="dashboard-pricing-note">
+                    Los precios mostrados son iniciales de referencia en MXN.
+                    El importe final se confirma después de revisar el vehículo;
+                    las refacciones pueden tener costo adicional.
+                  </p>
                   {services.length === 0 ? (
                     <p className="dashboard-muted">Todavía no hay servicios publicados. Vuelve más tarde.</p>
                   ) : (
@@ -473,7 +521,7 @@ function Account() {
                                 <span>
                                   <strong>{service.name}</strong>
                                   <small>{service.description}</small>
-                                  <small>{formatPrice(service.basePrice)} · {service.durationMinutes} min estimados</small>
+                                  <small>Desde {formatPrice(service.basePrice)} · {service.durationMinutes} min estimados</small>
                                 </span>
                               </label>
                             ))}
@@ -508,28 +556,60 @@ function Account() {
               <>
                 <section className="dashboard-panel">
                   <h2>CATÁLOGO DE SERVICIOS</h2>
+                  <p className="dashboard-pricing-note">
+                    Las tarifas son precios iniciales en MXN. Ajusta cada
+                    servicio según los costos y condiciones reales del taller.
+                  </p>
                   <form className="dashboard-form dashboard-form-grid" onSubmit={handleCreateService}>
                     <label>Nombre<input name="name" maxLength={120} required /></label>
-                    <label>Precio base (MXN)<input name="basePrice" type="number" min="0.01" step="0.01" required /></label>
+                    <label>Precio inicial (MXN)<input name="basePrice" type="number" min="0.01" step="0.01" required /></label>
                     <label>Duración (minutos)<input name="durationMinutes" type="number" min="15" max="1440" step="1" defaultValue="60" required /></label>
                     <label className="dashboard-wide">Descripción<textarea name="description" rows={2} maxLength={5000} required /></label>
                     <button className="dashboard-button" disabled={isSubmitting}>AGREGAR SERVICIO</button>
                   </form>
                   <div className="dashboard-list">
                     {services.map((service) => (
-                      <article className="dashboard-item" key={service.id}>
-                        <div>
+                      <article className="dashboard-item dashboard-service-item" key={service.id}>
+                        <div className="dashboard-service-summary">
                           <strong>{service.name}</strong>
-                          <span>{formatPrice(service.basePrice)} · {service.durationMinutes} min · {service.active ? "Publicado" : "Oculto"}</span>
+                          <span>Desde {formatPrice(service.basePrice)} · {service.durationMinutes} min · {service.active ? "Publicado" : "Oculto"}</span>
                         </div>
-                        <button
-                          type="button"
-                          className="dashboard-secondary-button"
-                          onClick={() => void toggleService(service)}
-                          disabled={isSubmitting}
-                        >
-                          {service.active ? "OCULTAR" : "PUBLICAR"}
-                        </button>
+                        <div className="dashboard-service-actions">
+                          <button
+                            type="button"
+                            className="dashboard-secondary-button"
+                            onClick={() =>
+                              setEditingServiceId((current) =>
+                                current === service.id ? null : service.id,
+                              )
+                            }
+                            disabled={isSubmitting}
+                          >
+                            {editingServiceId === service.id ? "CANCELAR" : "EDITAR"}
+                          </button>
+                          <button
+                            type="button"
+                            className="dashboard-secondary-button"
+                            onClick={() => void toggleService(service)}
+                            disabled={isSubmitting}
+                          >
+                            {service.active ? "OCULTAR" : "PUBLICAR"}
+                          </button>
+                        </div>
+                        {editingServiceId === service.id && (
+                          <form
+                            className="dashboard-form dashboard-form-grid dashboard-service-editor"
+                            onSubmit={(event) =>
+                              void handleUpdateService(event, service.id)
+                            }
+                          >
+                            <label>Nombre<input name="name" defaultValue={service.name} maxLength={120} required /></label>
+                            <label>Precio inicial (MXN)<input name="basePrice" type="number" min="0.01" step="0.01" defaultValue={service.basePrice} required /></label>
+                            <label>Duración (minutos)<input name="durationMinutes" type="number" min="15" max="1440" step="1" defaultValue={service.durationMinutes} required /></label>
+                            <label className="dashboard-wide">Descripción<textarea name="description" rows={2} defaultValue={service.description} maxLength={5000} required /></label>
+                            <button className="dashboard-button dashboard-wide" disabled={isSubmitting}>GUARDAR CAMBIOS</button>
+                          </form>
+                        )}
                       </article>
                     ))}
                   </div>
@@ -575,67 +655,130 @@ function QuoteList({
   onOffer?: (event: FormEvent<HTMLFormElement>, quoteId: string) => void;
   onDecision?: (quoteId: string, decision: "ACCEPTED" | "DECLINED") => void;
 }) {
+  const [now, setNow] = useState<number | null>(null);
+
+  useEffect(() => {
+    const updateTime = () => setNow(Date.now());
+    updateTime();
+    const timer = window.setInterval(updateTime, 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
+
   if (quotes.length === 0) {
     return <p className="dashboard-muted">No hay solicitudes por mostrar.</p>;
   }
 
   return (
     <div className="dashboard-list">
-      {quotes.map((quote) => (
-        <article className="dashboard-quote" key={quote.id}>
-          <div className="dashboard-quote-heading">
-            <div>
-              <strong>{quote.vehicle.make} {quote.vehicle.model}{quote.vehicle.year ? ` ${quote.vehicle.year}` : ""}</strong>
-              {admin && quote.client && <span>{quote.client.email}</span>}
-            </div>
-            <span className={`quote-status quote-status-${quote.status.toLowerCase()}`}>
-              {quoteStatusLabels[quote.status]}
-            </span>
-          </div>
-          <p>{quote.description}</p>
-          <ul>
-            {quote.services.map(({ service }) => (
-              <li key={service.id}>{service.name}</li>
-            ))}
-          </ul>
-          {quote.quotedPrice !== null && (
-            <p className="dashboard-quoted-price">
-              Cotización: <strong>{formatPrice(quote.quotedPrice)}</strong>
-            </p>
-          )}
-          {quote.adminNotes && <p className="dashboard-muted">Nota: {quote.adminNotes}</p>}
-          {admin && quote.status === "PENDING" && onOffer && (
-            <form
-              className="dashboard-form dashboard-offer-form"
-              onSubmit={(event) => onOffer(event, quote.id)}
-            >
-              <label>Precio cotizado (MXN)<input name="quotedPrice" type="number" min="0.01" step="0.01" required /></label>
-              <label>Nota para el cliente<textarea name="adminNotes" rows={2} maxLength={5000} /></label>
-              <button className="dashboard-button" disabled={isSubmitting}>ENVIAR COTIZACIÓN</button>
-            </form>
-          )}
-          {!admin && quote.status === "QUOTED" && onDecision && (
-            <div className="dashboard-actions">
-              <button
-                type="button"
-                className="dashboard-button"
-                disabled={isSubmitting}
-                onClick={() => onDecision(quote.id, "ACCEPTED")}
+      {quotes.map((quote) => {
+        const isExpired =
+          quote.status === "QUOTED" &&
+          quote.validUntil !== null &&
+          now !== null &&
+          new Date(quote.validUntil).getTime() < now;
+        const suggestedPrice = quote.services.reduce(
+          (total, item) => total + Number(item.basePriceAtRequest),
+          0,
+        );
+
+        return (
+          <article className="dashboard-quote" key={quote.id}>
+            <div className="dashboard-quote-heading">
+              <div>
+                <strong>
+                  {quote.vehicle.make} {quote.vehicle.model}
+                  {quote.vehicle.year ? ` ${quote.vehicle.year}` : ""}
+                </strong>
+                {admin && quote.client && <span>{quote.client.email}</span>}
+              </div>
+              <span
+                className={`quote-status quote-status-${isExpired ? "expired" : quote.status.toLowerCase()}`}
               >
-                ACEPTAR
-              </button>
-              <button
-                type="button"
-                className="dashboard-secondary-button"
-                disabled={isSubmitting}
-                onClick={() => onDecision(quote.id, "DECLINED")}
-              >
-                RECHAZAR
-              </button>
+                {isExpired ? "Vencida" : quoteStatusLabels[quote.status]}
+              </span>
             </div>
-          )}
-        </article>
-      ))}
+            <p>{quote.description}</p>
+            <ul>
+              {quote.services.map(({ service, basePriceAtRequest }) => (
+                <li key={service.id}>
+                  {service.name} · Desde {formatPrice(basePriceAtRequest)}
+                </li>
+              ))}
+            </ul>
+            {quote.quotedPrice !== null && (
+              <p className="dashboard-quoted-price">
+                Cotización: <strong>{formatPrice(quote.quotedPrice)}</strong>
+              </p>
+            )}
+            {quote.validUntil && (
+              <p className="dashboard-muted">
+                Vigencia: {formatDateTime(quote.validUntil)}
+              </p>
+            )}
+            {isExpired && (
+              <p className="dashboard-muted">
+                Esta cotización venció. Solicita una nueva si aún te interesa.
+              </p>
+            )}
+            {quote.adminNotes && (
+              <p className="dashboard-muted">Nota: {quote.adminNotes}</p>
+            )}
+            {admin && quote.status === "PENDING" && onOffer && (
+              <form
+                className="dashboard-form dashboard-offer-form"
+                onSubmit={(event) => onOffer(event, quote.id)}
+              >
+                <label>
+                  Importe final cotizado (MXN)
+                  <input
+                    name="quotedPrice"
+                    type="number"
+                    min="0.01"
+                    step="0.01"
+                    defaultValue={suggestedPrice.toFixed(2)}
+                    required
+                  />
+                </label>
+                <small className="dashboard-muted">
+                  La sugerencia suma los precios iniciales del catálogo; revísala
+                  antes de enviar el importe final.
+                </small>
+                <label>
+                  Válida hasta (opcional)
+                  <input name="validUntil" type="datetime-local" />
+                </label>
+                <label>
+                  Nota para el cliente
+                  <textarea name="adminNotes" rows={2} maxLength={5000} />
+                </label>
+                <button className="dashboard-button" disabled={isSubmitting}>
+                  ENVIAR COTIZACIÓN
+                </button>
+              </form>
+            )}
+            {!admin && quote.status === "QUOTED" && onDecision && (
+              <div className="dashboard-actions">
+                <button
+                  type="button"
+                  className="dashboard-button"
+                  disabled={isSubmitting || isExpired}
+                  onClick={() => onDecision(quote.id, "ACCEPTED")}
+                >
+                  ACEPTAR
+                </button>
+                <button
+                  type="button"
+                  className="dashboard-secondary-button"
+                  disabled={isSubmitting || isExpired}
+                  onClick={() => onDecision(quote.id, "DECLINED")}
+                >
+                  RECHAZAR
+                </button>
+              </div>
+            )}
+          </article>
+        );
+      })}
     </div>
   );
 }
