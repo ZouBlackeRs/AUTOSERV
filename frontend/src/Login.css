@@ -1,0 +1,154 @@
+.login-page {
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  padding: 32px 20px;
+  background:
+    radial-gradient(ellipse at 50% 20%, #10234a 0, transparent 48%),
+    #050505;
+}
+
+.login-card {
+  width: min(100%, 440px);
+  padding: 42px;
+  background: #0c0c0c;
+  border: 1px solid #292929;
+  box-shadow: 0 24px 80px #0008;
+}
+
+.login-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 42px;
+  font-size: 17px;
+  font-weight: 800;
+  letter-spacing: -0.7px;
+}
+
+.login-card h1 {
+  margin-top: 16px;
+  font-family: 'Barlow Condensed', sans-serif;
+  font-size: 48px;
+  font-weight: 900;
+  line-height: 1;
+}
+
+.login-description {
+  margin-top: 12px;
+  color: #aaa;
+  font-size: 13px;
+  line-height: 1.7;
+}
+
+.login-form {
+  display: grid;
+  gap: 10px;
+  margin-top: 30px;
+}
+
+.login-form label {
+  margin-top: 8px;
+  color: #ddd;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.login-form input {
+  width: 100%;
+  min-height: 46px;
+  padding: 0 13px;
+  color: #fff;
+  background: #151515;
+  border: 1px solid #353535;
+  border-radius: 2px;
+  font: inherit;
+  font-size: 13px;
+}
+
+.login-form input:focus {
+  border-color: #3475ff;
+  outline: 2px solid #3475ff44;
+}
+
+.login-form input::placeholder {
+  color: #777;
+}
+
+.login-submit {
+  min-height: 48px;
+  margin-top: 14px;
+  color: #fff;
+  background: #155bfa;
+  border: 1px solid #155bfa;
+  cursor: pointer;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.8px;
+}
+
+.login-submit:hover {
+  background: #3477ff;
+}
+
+.login-submit:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
+
+.login-submit span {
+  margin-left: 8px;
+}
+
+.login-message {
+  min-height: 34px;
+  margin-top: 14px;
+  color: #8eb0ff;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.login-back {
+  color: #aaa;
+  font-size: 12px;
+}
+
+.login-back:hover {
+  color: #fff;
+}
+
+.login-account-link {
+  margin-bottom: 16px;
+  color: #aaa;
+  font-size: 12px;
+}
+
+.login-account-link a {
+  color: #6d98ff;
+  font-weight: 700;
+}
+
+.login-account-link a:hover {
+  color: #fff;
+}
+
+.account-details {
+  margin-top: 20px;
+}
+
+.account-role {
+  margin: 18px 0;
+  color: #8eb0ff;
+  font-size: 13px;
+}
+
+@media (max-width: 480px) {
+  .login-card {
+    padding: 30px 24px;
+  }
+
+  .login-brand {
+    margin-bottom: 34px;
+  }
+}
