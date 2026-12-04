@@ -5,12 +5,14 @@ import { AppService } from './app.service.js';
 import { AuthModule } from './auth/auth.module.js';
 import { DatabaseModule } from './database/database.module.js';
 import { HealthController } from './health.controller.js';
+import { WorkflowModule } from './workflow/workflow.module.js';
 
 @Module({
   imports: [
     ConfigModule.forRoot({ isGlobal: true }),
     DatabaseModule,
     AuthModule,
+    WorkflowModule,
   ],
   controllers: [AppController, HealthController],
   providers: [AppService],

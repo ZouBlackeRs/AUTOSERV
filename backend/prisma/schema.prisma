@@ -12,11 +12,158 @@ enum UserRole {
   ADMIN
 }
 
+enum QuoteStatus {
+  PENDING
+  QUOTED
+  ACCEPTED
+  DECLINED
+}
+
+enum AppointmentStatus {
+  REQUESTED
+  CONFIRMED
+  CANCELLED
+  COMPLETED
+}
+
+enum WorkOrderStatus {
+  OPEN
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED
+}
+
 model User {
-  id           String   @id @default(uuid())
-  email        String   @unique
-  passwordHash String
-  role         UserRole @default(CLIENT)
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
+  id                    String               @id @default(uuid())
+  email                 String               @unique
+  passwordHash          String
+  role                  UserRole             @default(CLIENT)
+  createdAt             DateTime             @default(now())
+  updatedAt             DateTime             @updatedAt
+  vehicles              Vehicle[]
+  quoteRequests         QuoteRequest[]        @relation("QuoteRequester")
+  quotesCreated         QuoteRequest[]        @relation("QuoteAuthor")
+  appointments          Appointment[]         @relation("AppointmentClient")
+  mechanicAppointments  Appointment[]         @relation("AssignedMechanic")
+  mechanicAvailability  MechanicAvailability[]
+}
+
+model Vehicle {
+  id           String         @id @default(uuid())
+  clientId     String
+  make         String         @db.VarChar(80)
+  model        String         @db.VarChar(80)
+  year         Int?
+  licensePlate String?        @unique @db.VarChar(32)
+  createdAt    DateTime       @default(now())
+  client       User           @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  quotes       QuoteRequest[]
+  appointments Appointment[]
+
+  @@index([clientId])
+}
+
+model Service {
+  id               String                @id @default(uuid())
+  name             String                @unique @db.VarChar(120)
+  description      String                @db.Text
+  basePrice        Decimal               @db.Decimal(10, 2)
+  durationMinutes  Int                   @default(60)
+  active           Boolean               @default(true)
+  createdAt        DateTime              @default(now())
+  updatedAt        DateTime              @updatedAt
+  quoteItems       QuoteRequestService[]
+  appointmentItems AppointmentService[]
+}
+
+model QuoteRequest {
+  id          String                @id @default(uuid())
+  clientId    String
+  vehicleId   String
+  description String                @db.Text
+  status      QuoteStatus           @default(PENDING)
+  quotedPrice Decimal?              @db.Decimal(10, 2)
+  adminNotes  String?               @db.Text
+  validUntil  DateTime?
+  quotedById  String?
+  createdAt   DateTime              @default(now())
+  updatedAt   DateTime              @updatedAt
+  client      User                  @relation("QuoteRequester", fields: [clientId], references: [id], onDelete: Cascade)
+  vehicle     Vehicle               @relation(fields: [vehicleId], references: [id], onDelete: Restrict)
+  quotedBy    User?                 @relation("QuoteAuthor", fields: [quotedById], references: [id], onDelete: SetNull)
+  services    QuoteRequestService[]
+  appointment Appointment?
+
+  @@index([clientId, status])
+  @@index([status, createdAt])
+}
+
+model QuoteRequestService {
+  quoteRequestId String
+  serviceId      String
+  quoteRequest   QuoteRequest @relation(fields: [quoteRequestId], references: [id], onDelete: Cascade)
+  service        Service      @relation(fields: [serviceId], references: [id], onDelete: Restrict)
+
+  @@id([quoteRequestId, serviceId])
+  @@index([serviceId])
+}
+
+model MechanicAvailability {
+  id         String   @id @default(uuid())
+  mechanicId String
+  startsAt   DateTime
+  endsAt     DateTime
+  available  Boolean  @default(true)
+  createdAt  DateTime @default(now())
+  mechanic   User     @relation(fields: [mechanicId], references: [id], onDelete: Cascade)
+
+  @@index([mechanicId, startsAt, endsAt])
+}
+
+model Appointment {
+  id            String             @id @default(uuid())
+  clientId      String
+  vehicleId     String
+  quoteRequestId String?            @unique
+  mechanicId    String?
+  startsAt      DateTime
+  endsAt        DateTime
+  status        AppointmentStatus  @default(REQUESTED)
+  notes         String?            @db.Text
+  createdAt     DateTime           @default(now())
+  updatedAt     DateTime           @updatedAt
+  client        User               @relation("AppointmentClient", fields: [clientId], references: [id], onDelete: Cascade)
+  vehicle       Vehicle            @relation(fields: [vehicleId], references: [id], onDelete: Restrict)
+  quoteRequest  QuoteRequest?      @relation(fields: [quoteRequestId], references: [id], onDelete: SetNull)
+  mechanic      User?              @relation("AssignedMechanic", fields: [mechanicId], references: [id], onDelete: SetNull)
+  services      AppointmentService[]
+  workOrder     WorkOrder?
+
+  @@index([clientId, startsAt])
+  @@index([mechanicId, status, startsAt, endsAt])
+}
+
+model AppointmentService {
+  appointmentId String
+  serviceId     String
+  appointment   Appointment @relation(fields: [appointmentId], references: [id], onDelete: Cascade)
+  service       Service     @relation(fields: [serviceId], references: [id], onDelete: Restrict)
+
+  @@id([appointmentId, serviceId])
+  @@index([serviceId])
+}
+
+model WorkOrder {
+  id          String          @id @default(uuid())
+  appointmentId String        @unique
+  status      WorkOrderStatus @default(OPEN)
+  diagnosis   String?         @db.Text
+  notes       String?         @db.Text
+  startedAt   DateTime?
+  completedAt DateTime?
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+  appointment Appointment    @relation(fields: [appointmentId], references: [id], onDelete: Cascade)
+
+  @@index([status, createdAt])
 }

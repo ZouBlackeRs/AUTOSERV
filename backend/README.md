@@ -22,16 +22,33 @@ hashes, never plaintext passwords.
 4. Copy `.env.example` to `.env`, use the same database password in both
    database URLs, and replace `JWT_SECRET` with a random secret. Do not commit
    `.env`.
-5. From this directory, generate the Prisma client and create the initial
-   migration:
+5. From this directory, generate the Prisma client and apply the checked-in
+   database migrations:
 
    ```powershell
    npm run db:generate
-   npm run db:migrate -- --name init
+   npm run db:deploy
    ```
 
 6. Start the API with `npm run start:dev`. The database health check is at
    `http://localhost:3000/health`.
+
+## First administrator
+
+The public registration endpoint always creates a `CLIENT`. To bootstrap the
+first administrator, set `ADMIN_BOOTSTRAP_EMAIL` and
+`ADMIN_BOOTSTRAP_PASSWORD` in the backend environment before starting the API.
+Use a password of at least 12 characters. On startup the API creates that
+account only if the email is unused; it never promotes an existing client or
+resets an existing administrator's password. After confirming the administrator
+can sign in, remove both bootstrap variables and restart the API. Never put the
+password in source control or send it through chat.
+
+The administrator area is available after signing in with an `ADMIN` account.
+Client registrations go to the client area, where they can register a vehicle,
+request a quote for catalog services, and accept or decline an administrator's
+quote. The administrator manages the service catalog and responds to pending
+requests.
 
 ## Authentication API
 
@@ -39,6 +56,12 @@ hashes, never plaintext passwords.
 - `POST /auth/login` validates credentials and starts its session.
 - `GET /auth/me` returns the signed-in user's public profile.
 - `POST /auth/logout` clears the session cookie.
+- `GET /services` returns active catalog services.
+- `GET/POST /services/manage` and `PATCH /services/manage/:id` are administrator-only.
+- `GET/POST /vehicles` let clients manage their own vehicles.
+- `GET /quotes/mine` and `POST /quotes` let clients review and request quotes.
+- `GET /quotes/manage` and `PATCH /quotes/:id/offer` are administrator-only.
+- `PATCH /quotes/:id/decision` lets the owning client accept or decline a quote.
 
 Sessions use an HTTP-only cookie. Set `FRONTEND_ORIGIN` to the exact frontend
 origin when deploying, and set `NODE_ENV=production` to enable secure cookies.

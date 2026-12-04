@@ -75,9 +75,9 @@ function HomePage() {
           </p>
 
           <div className="hero-actions">
-            <a href="#cita" className="primary-button">
-              AGENDAR UNA CITA <span>→</span>
-            </a>
+            <Link to="/register" className="primary-button">
+              SOLICITAR COTIZACIÓN <span>→</span>
+            </Link>
 
             <a href="#servicios" className="secondary-button">
               EXPLORAR SERVICIOS
@@ -164,14 +164,14 @@ function HomePage() {
           </span>
           <h2>¿NECESITAS ATENCIÓN PARA TU VEHÍCULO?</h2>
           <p>
-            Próximamente podrás crear tu cuenta y gestionar tus citas
-            directamente desde AutoServ.
+            Crea tu cuenta, registra tu vehículo y solicita una cotización
+            desde tu área de cliente.
           </p>
         </div>
 
-        <a href="#contacto" className="primary-button">
-          CONOCER MÁS <span>→</span>
-        </a>
+        <Link to="/register" className="primary-button">
+          CREAR CUENTA <span>→</span>
+        </Link>
       </section>
 
       <footer className="footer" id="contacto">
