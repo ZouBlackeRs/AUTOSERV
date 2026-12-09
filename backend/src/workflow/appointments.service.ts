@@ -97,6 +97,16 @@ function dateInTimeZone(date: Date): string {
   ].join('-');
 }
 
+function addLocalDays(date: string, days: number): string {
+  const { year, month, day } = parseLocalDate(date);
+  const result = new Date(Date.UTC(year, month - 1, day + days));
+  return [
+    result.getUTCFullYear(),
+    String(result.getUTCMonth() + 1).padStart(2, '0'),
+    String(result.getUTCDate()).padStart(2, '0'),
+  ].join('-');
+}
+
 function assertBookingDateRange(date: string): void {
   const requested = parseLocalDate(date);
   const requestedUtc = Date.UTC(
@@ -227,39 +237,30 @@ export class AppointmentsService {
     clientId: string,
     query: AppointmentAvailabilityDto,
   ) {
-    assertBookingDateRange(query.date);
-
+    const firstDate = query.date ?? dateInTimeZone(new Date());
+    const lastDate = query.date ?? addLocalDays(firstDate, 90);
+    if (query.date) assertBookingDateRange(query.date);
     const quote = await this.getAcceptedQuote(this.prisma, clientId, query.quoteRequestId);
     const durationMinutes = this.getDurationMinutes(quote);
-    const hours = hoursForDate(query.date);
-    if (!hours) {
-      return {
-        date: query.date,
-        timeZone: TIME_ZONE,
-        durationMinutes,
-        slots: [],
-      };
-    }
-
     const mechanicIds = await this.getMechanicIds(this.prisma);
     if (mechanicIds.length === 0) {
       return {
-        date: query.date,
+        date: query.date ?? null,
         timeZone: TIME_ZONE,
         durationMinutes,
         slots: [],
       };
     }
 
-    const dayStart = localDateTimeToUtc(query.date, hours.opensAt);
-    const dayEnd = localDateTimeToUtc(query.date, hours.closesAt);
+    const rangeStart = localDateTimeToUtc(firstDate, 0);
+    const rangeEnd = localDateTimeToUtc(addLocalDays(lastDate, 1), 0);
     const now = new Date();
     const [appointments, timeOff] = await Promise.all([
       this.prisma.appointment.findMany({
         where: {
           mechanicId: { in: mechanicIds },
-          startsAt: { lt: dayEnd },
-          endsAt: { gt: dayStart },
+          startsAt: { lt: rangeEnd },
+          endsAt: { gt: rangeStart },
           OR: [
             { status: AppointmentStatus.REQUESTED },
             { status: AppointmentStatus.CONFIRMED },
@@ -282,41 +283,66 @@ export class AppointmentsService {
         where: {
           mechanicId: { in: mechanicIds },
           available: false,
-          startsAt: { lt: dayEnd },
-          endsAt: { gt: dayStart },
+          startsAt: { lt: rangeEnd },
+          endsAt: { gt: rangeStart },
         },
         select: { mechanicId: true, startsAt: true, endsAt: true },
       }),
     ]);
 
-    const slots: { startsAt: string; endsAt: string; label: string }[] = [];
-    for (
-      let startMinute = hours.opensAt;
-      startMinute + durationMinutes <= hours.closesAt;
-      startMinute += SLOT_STEP_MINUTES
-    ) {
-      const startsAt = localDateTimeToUtc(query.date, startMinute);
-      const endsAt = new Date(startsAt.getTime() + durationMinutes * 60_000);
-      if (startsAt <= now) continue;
-      const available = this.firstAvailableMechanic(
-        mechanicIds,
-        startsAt,
-        endsAt,
-        appointments,
-        timeOff,
+    const searchDays = query.date ? 1 : 91;
+    for (let dayOffset = 0; dayOffset < searchDays; dayOffset += 1) {
+      const date = addLocalDays(firstDate, dayOffset);
+      const hours = hoursForDate(date);
+      if (!hours) continue;
+
+      const dayStart = localDateTimeToUtc(date, hours.opensAt);
+      const dayEnd = localDateTimeToUtc(date, hours.closesAt);
+      const dayAppointments = appointments.filter(
+        (interval) => interval.startsAt < dayEnd && interval.endsAt > dayStart,
       );
-      if (!available) continue;
-      slots.push({
-        startsAt: startsAt.toISOString(),
-        endsAt: endsAt.toISOString(),
-        label: formatSlot(startsAt),
-      });
+      const dayTimeOff = timeOff.filter(
+        (interval) => interval.startsAt < dayEnd && interval.endsAt > dayStart,
+      );
+      const slots: { startsAt: string; endsAt: string; label: string }[] = [];
+      for (
+        let startMinute = hours.opensAt;
+        startMinute + durationMinutes <= hours.closesAt;
+        startMinute += SLOT_STEP_MINUTES
+      ) {
+        const startsAt = localDateTimeToUtc(date, startMinute);
+        const endsAt = new Date(startsAt.getTime() + durationMinutes * 60_000);
+        if (startsAt <= now) continue;
+        const available = this.firstAvailableMechanic(
+          mechanicIds,
+          startsAt,
+          endsAt,
+          dayAppointments,
+          dayTimeOff,
+        );
+        if (!available) continue;
+        slots.push({
+          startsAt: startsAt.toISOString(),
+          endsAt: endsAt.toISOString(),
+          label: formatSlot(startsAt),
+        });
+      }
+
+      if (slots.length > 0 || query.date) {
+        return {
+          date,
+          timeZone: TIME_ZONE,
+          durationMinutes,
+          slots,
+        };
+      }
     }
+
     return {
-      date: query.date,
+      date: query.date ?? null,
       timeZone: TIME_ZONE,
       durationMinutes,
-      slots,
+      slots: [],
     };
   }
 

@@ -2,7 +2,7 @@ import { BadRequestException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { AppointmentStatus, DepositPaymentStatus, Prisma } from '@prisma/client';
 import { Test } from '@nestjs/testing';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NotificationsService } from '../notifications/notifications.service.js';
 import { PayPalService } from '../payments/paypal.service.js';
 import { PrismaService } from '../database/prisma.service.js';
@@ -62,6 +62,35 @@ describe('AppointmentsService', () => {
       ],
     }).compile();
     appointmentsService = moduleRef.get(AppointmentsService);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('finds the first available date within the 90-day booking window', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-06-07T14:00:00.000Z'));
+    prismaMock.quoteRequest.findFirst.mockResolvedValue({
+      id: 'quote-id',
+      quotedPrice: new Prisma.Decimal('1000.00'),
+      services: [{ durationMinutesAtRequest: 60 }],
+    });
+    prismaMock.user.findMany.mockResolvedValue([{ id: 'mechanic-id' }]);
+    prismaMock.appointment.findMany.mockResolvedValue([]);
+    prismaMock.mechanicAvailability.findMany.mockResolvedValue([]);
+
+    const result = await appointmentsService.getAvailability('client-id', {
+      quoteRequestId: 'quote-id',
+    });
+
+    expect(result.date).toBe('2026-06-08');
+    expect(result.slots[0]).toMatchObject({
+      startsAt: '2026-06-08T15:00:00.000Z',
+      label: expect.any(String),
+    });
+    expect(prismaMock.appointment.findMany).toHaveBeenCalledTimes(1);
+    expect(prismaMock.mechanicAvailability.findMany).toHaveBeenCalledTimes(1);
   });
 
   it('rejects direct booking requests beyond the 90-day window', async () => {

@@ -56,6 +56,7 @@ interface AppointmentRecord {
 }
 
 interface Availability {
+  date: string | null;
   durationMinutes: number;
   slots: { startsAt: string; endsAt: string; label: string }[];
 }
@@ -122,6 +123,7 @@ function isAppointment(value: unknown): value is AppointmentRecord {
 function isAvailability(value: unknown): value is Availability {
   return (
     isRecord(value) &&
+    (typeof value.date === "string" || value.date === null) &&
     typeof value.durationMinutes === "number" &&
     Array.isArray(value.slots) &&
     value.slots.every(
@@ -147,23 +149,19 @@ function isBookingCheckout(value: unknown): value is BookingCheckout {
   );
 }
 
-function todayInMexico(): string {
-  const parts = new Intl.DateTimeFormat("en-US", {
-    timeZone: "America/Mexico_City",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).formatToParts(new Date());
-  const values = new Map(parts.map(({ type, value }) => [type, value]));
-  return `${values.get("year")}-${values.get("month")}-${values.get("day")}`;
-}
-
 function formatAppointmentDate(value: string): string {
   return new Intl.DateTimeFormat("es-MX", {
     timeZone: "America/Mexico_City",
     dateStyle: "full",
     timeStyle: "short",
   }).format(new Date(value));
+}
+
+function formatAvailabilityDate(value: string): string {
+  return new Intl.DateTimeFormat("es-MX", {
+    timeZone: "UTC",
+    dateStyle: "full",
+  }).format(new Date(`${value}T12:00:00Z`));
 }
 
 function latestPayment(appointment: AppointmentRecord) {
@@ -185,9 +183,8 @@ export function AppointmentBookingPanel({
   const [appointments, setAppointments] = useState<AppointmentRecord[]>([]);
   const [isLoadingAppointments, setIsLoadingAppointments] = useState(true);
   const [selectedQuoteId, setSelectedQuoteId] = useState("");
-  const [today] = useState(todayInMexico);
-  const [date, setDate] = useState(today);
   const [availability, setAvailability] = useState<Availability | null>(null);
+  const [isSearchingAvailability, setIsSearchingAvailability] = useState(false);
   const [selectedStart, setSelectedStart] = useState("");
   const [checkout, setCheckout] = useState<BookingCheckout | null>(null);
   const [turnstileToken, setTurnstileToken] = useState("");
@@ -215,6 +212,45 @@ export function AppointmentBookingPanel({
   useEffect(() => {
     void loadAppointments();
   }, [loadAppointments]);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!selectedQuoteId) {
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    const query = new URLSearchParams({ quoteRequestId: selectedQuoteId });
+    void apiRequest(`/appointments/availability?${query.toString()}`)
+      .then((result) => {
+        if (cancelled) return;
+        if (!isAvailability(result)) {
+          throw new Error("El servidor devolvió horarios inválidos.");
+        }
+        setAvailability(result);
+        if (result.slots.length === 0) {
+          setMessage(
+            "No hay horarios disponibles en los próximos 90 días. Inténtalo más tarde o contacta al taller.",
+          );
+        }
+      })
+      .catch((error: unknown) => {
+        if (cancelled) return;
+        setMessage(
+          error instanceof Error
+            ? error.message
+            : "No se pudo consultar la disponibilidad.",
+        );
+      })
+      .finally(() => {
+        if (!cancelled) setIsSearchingAvailability(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedQuoteId]);
 
   useEffect(() => {
     if (!checkout) return;
@@ -245,35 +281,6 @@ export function AppointmentBookingPanel({
   const holdExpired =
     checkout !== null &&
     new Date(checkout.holdExpiresAt).getTime() <= now;
-
-  async function handleLoadAvailability(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setMessage("");
-    setAvailability(null);
-    setSelectedStart("");
-    const query = new URLSearchParams({
-      quoteRequestId: selectedQuoteId,
-      date,
-    });
-    try {
-      const result = await apiRequest(
-        `/appointments/availability?${query.toString()}`,
-      );
-      if (!isAvailability(result)) {
-        throw new Error("El servidor devolvió horarios inválidos.");
-      }
-      setAvailability(result);
-      if (result.slots.length === 0) {
-        setMessage("No hay horarios disponibles para esa fecha.");
-      }
-    } catch (error) {
-      setMessage(
-        error instanceof Error
-          ? error.message
-          : "No se pudo consultar la disponibilidad.",
-      );
-    }
-  }
 
   async function handleCreateAppointment(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -388,18 +395,18 @@ export function AppointmentBookingPanel({
         horario al reservar.
       </p>
 
-      <form
-        className="dashboard-form dashboard-form-grid"
-        onSubmit={handleLoadAvailability}
-      >
+      <div className="dashboard-form dashboard-form-grid">
         <label>
           Cotización aceptada
           <select
             value={selectedQuoteId}
             onChange={(event) => {
-              setSelectedQuoteId(event.target.value);
+              const quoteId = event.target.value;
+              setSelectedQuoteId(quoteId);
               setAvailability(null);
               setSelectedStart("");
+              setIsSearchingAvailability(quoteId !== "");
+              setMessage("");
             }}
             required
           >
@@ -414,27 +421,7 @@ export function AppointmentBookingPanel({
             ))}
           </select>
         </label>
-        <label>
-          Fecha
-          <input
-            type="date"
-            value={date}
-            min={today}
-            onChange={(event) => {
-              setDate(event.target.value);
-              setAvailability(null);
-              setSelectedStart("");
-            }}
-            required
-          />
-        </label>
-        <button
-          className="dashboard-button"
-          disabled={isLoadingAppointments || !selectedQuoteId}
-        >
-          CONSULTAR HORARIOS
-        </button>
-      </form>
+      </div>
 
       {bookableQuotes.length === 0 && !isLoadingAppointments && (
         <p className="dashboard-muted">
@@ -445,43 +432,57 @@ export function AppointmentBookingPanel({
       {isLoadingAppointments && (
         <p className="dashboard-muted">Cargando tus citas...</p>
       )}
+      {isSearchingAvailability && (
+        <p className="dashboard-muted">
+          Buscando automáticamente la primera fecha disponible...
+        </p>
+      )}
       {availability && availability.slots.length > 0 && (
-        <form
-          className="dashboard-form dashboard-booking-form"
-          onSubmit={handleCreateAppointment}
-        >
-          <label>
-            Horario disponible · {availability.durationMinutes} minutos
-            <select
-              value={selectedStart}
-              onChange={(event) => setSelectedStart(event.target.value)}
-              required
-            >
-              <option value="" disabled>
-                Elige una hora
-              </option>
-              {availability.slots.map((slot) => (
-                <option key={slot.startsAt} value={slot.startsAt}>
-                  {slot.label}
-                </option>
-              ))}
-            </select>
-          </label>
-          <TurnstileField
-            onTokenChange={setTurnstileToken}
-            resetKey={challengeResetKey}
-          />
-          <button
-            className="dashboard-button"
-            disabled={
-              isSubmitting ||
-              (import.meta.env.PROD &&
-                (!isTurnstileConfigured() || !turnstileToken))
-            }
+        <>
+          <p className="dashboard-muted">
+            Primera fecha disponible:{" "}
+            {availability.date
+              ? formatAvailabilityDate(availability.date)
+              : "No disponible"}
+            . Elige una hora para continuar.
+          </p>
+          <form
+            className="dashboard-form dashboard-booking-form"
+            onSubmit={handleCreateAppointment}
           >
-            RETENER HORARIO Y CREAR APARTADO
-          </button>
-        </form>
+            <label>
+              Horario disponible · {availability.durationMinutes} minutos
+              <select
+                value={selectedStart}
+                onChange={(event) => setSelectedStart(event.target.value)}
+                required
+              >
+                <option value="" disabled>
+                  Elige una hora
+                </option>
+                {availability.slots.map((slot) => (
+                  <option key={slot.startsAt} value={slot.startsAt}>
+                    {slot.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <TurnstileField
+              onTokenChange={setTurnstileToken}
+              resetKey={challengeResetKey}
+            />
+            <button
+              className="dashboard-button"
+              disabled={
+                isSubmitting ||
+                (import.meta.env.PROD &&
+                  (!isTurnstileConfigured() || !turnstileToken))
+              }
+            >
+              RETENER HORARIO Y CREAR APARTADO
+            </button>
+          </form>
+        </>
       )}
 
       {checkout && (
