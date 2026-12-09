@@ -65,6 +65,7 @@ export default async function handler(
   upstreamUrl.pathname = apiPath;
   const query = new URLSearchParams(incomingUrl.searchParams);
   query.delete("__autoserv_path");
+  query.delete("path");
   upstreamUrl.search = query.toString();
   const headers = new Headers();
 
