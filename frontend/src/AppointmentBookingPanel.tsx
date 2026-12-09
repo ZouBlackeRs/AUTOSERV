@@ -46,6 +46,7 @@ interface AppointmentPayment {
 interface AppointmentRecord {
   id: string;
   quoteRequestId: string | null;
+  mechanicId: string | null;
   startsAt: string;
   endsAt: string;
   holdExpiresAt: string | null;
@@ -58,7 +59,12 @@ interface AppointmentRecord {
 interface Availability {
   date: string | null;
   durationMinutes: number;
-  slots: { startsAt: string; endsAt: string; label: string }[];
+  slots: {
+    startsAt: string;
+    endsAt: string;
+    label: string;
+    sandboxUnassigned: boolean;
+  }[];
 }
 
 interface BookingCheckout {
@@ -69,6 +75,7 @@ interface BookingCheckout {
   currency: string;
   holdExpiresAt: string;
   startsAt: string;
+  sandboxUnassigned: boolean;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -92,6 +99,7 @@ function isAppointment(value: unknown): value is AppointmentRecord {
     typeof value.id === "string" &&
     (typeof value.quoteRequestId === "string" ||
       value.quoteRequestId === null) &&
+    (typeof value.mechanicId === "string" || value.mechanicId === null) &&
     typeof value.startsAt === "string" &&
     typeof value.endsAt === "string" &&
     (typeof value.holdExpiresAt === "string" ||
@@ -131,7 +139,8 @@ function isAvailability(value: unknown): value is Availability {
         isRecord(slot) &&
         typeof slot.startsAt === "string" &&
         typeof slot.endsAt === "string" &&
-        typeof slot.label === "string",
+        typeof slot.label === "string" &&
+        typeof slot.sandboxUnassigned === "boolean",
     )
   );
 }
@@ -145,7 +154,8 @@ function isBookingCheckout(value: unknown): value is BookingCheckout {
     typeof value.amount === "string" &&
     value.currency === "MXN" &&
     typeof value.holdExpiresAt === "string" &&
-    typeof value.startsAt === "string"
+    typeof value.startsAt === "string" &&
+    typeof value.sandboxUnassigned === "boolean"
   );
 }
 
@@ -229,9 +239,14 @@ export function AppointmentBookingPanel({
           throw new Error("El servidor devolvió horarios inválidos.");
         }
         setAvailability(result);
+        setSelectedStart(result.slots[0]?.startsAt ?? "");
         if (result.slots.length === 0) {
           setMessage(
             "No hay horarios disponibles en los próximos 90 días. Inténtalo más tarde o contacta al taller.",
+          );
+        } else if (result.slots[0]?.sandboxUnassigned) {
+          setMessage(
+            "Prueba PayPal Sandbox: el primer horario se reservará sin asignar un mecánico.",
           );
         }
       })
@@ -281,6 +296,9 @@ export function AppointmentBookingPanel({
   const holdExpired =
     checkout !== null &&
     new Date(checkout.holdExpiresAt).getTime() <= now;
+  const selectedSlot = availability?.slots.find(
+    (slot) => slot.startsAt === selectedStart,
+  );
 
   async function handleCreateAppointment(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -444,7 +462,8 @@ export function AppointmentBookingPanel({
             {availability.date
               ? formatAvailabilityDate(availability.date)
               : "No disponible"}
-            . Elige una hora para continuar.
+            . La primera hora ya está seleccionada; puedes cambiarla antes de
+            continuar.
           </p>
           <form
             className="dashboard-form dashboard-booking-form"
@@ -462,7 +481,9 @@ export function AppointmentBookingPanel({
                 </option>
                 {availability.slots.map((slot) => (
                   <option key={slot.startsAt} value={slot.startsAt}>
-                    {slot.label}
+                    {slot.sandboxUnassigned
+                      ? `${slot.label} · PRUEBA SIN MECÁNICO`
+                      : slot.label}
                   </option>
                 ))}
               </select>
@@ -479,7 +500,9 @@ export function AppointmentBookingPanel({
                   (!isTurnstileConfigured() || !turnstileToken))
               }
             >
-              RETENER HORARIO Y CREAR APARTADO
+              {selectedSlot?.sandboxUnassigned
+                ? "CREAR CITA DE PRUEBA Y ABRIR PAYPAL"
+                : "RETENER HORARIO Y CREAR APARTADO"}
             </button>
           </form>
         </>
@@ -492,6 +515,12 @@ export function AppointmentBookingPanel({
             Cita: {formatAppointmentDate(checkout.startsAt)} · MXN · PayPal
             Sandbox
           </span>
+          {checkout.sandboxUnassigned && (
+            <p className="dashboard-muted">
+              Prueba de pago Sandbox sin mecánico asignado; no representa una
+              cita lista para servicio.
+            </p>
+          )}
           {holdExpired ? (
             <p className="dashboard-muted">
               El minuto de retención terminó. Consulta otra vez los horarios
@@ -522,6 +551,9 @@ export function AppointmentBookingPanel({
                   <span>
                     Estado: {appointmentStatusLabels[appointment.status]}
                   </span>
+                  {appointment.mechanicId === null && (
+                    <span>Prueba Sandbox · Sin mecánico asignado</span>
+                  )}
                   {payment && (
                     <span>
                       Apartado {formatPrice(payment.amount)} · {payment.status}

@@ -41,6 +41,10 @@ export class PayPalService {
 
   constructor(private readonly config: ConfigService) {}
 
+  isSandbox(): boolean {
+    return this.baseUrl.includes('.sandbox.');
+  }
+
   publicClientId(): string | null {
     return this.config.get<string>('PAYPAL_CLIENT_ID') ?? null;
   }

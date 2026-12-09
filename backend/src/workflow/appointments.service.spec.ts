@@ -36,6 +36,7 @@ describe('AppointmentsService', () => {
   const paypalMock = {
     createOrder: vi.fn(),
     captureOrder: vi.fn(),
+    isSandbox: vi.fn(),
     publicClientId: vi.fn(),
   };
   const notificationsMock = {
@@ -48,6 +49,7 @@ describe('AppointmentsService', () => {
 
   beforeEach(async () => {
     vi.clearAllMocks();
+    paypalMock.isSandbox.mockReturnValue(true);
     prismaMock.$transaction.mockImplementation(
       (callback: (tx: typeof prismaMock) => unknown) => callback(prismaMock),
     );
@@ -91,6 +93,119 @@ describe('AppointmentsService', () => {
     });
     expect(prismaMock.appointment.findMany).toHaveBeenCalledTimes(1);
     expect(prismaMock.mechanicAvailability.findMany).toHaveBeenCalledTimes(1);
+  });
+
+  it('offers unassigned slots only in PayPal Sandbox when no mechanics exist', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-06-07T14:00:00.000Z'));
+    prismaMock.quoteRequest.findFirst.mockResolvedValue({
+      id: 'quote-id',
+      quotedPrice: new Prisma.Decimal('1000.00'),
+      services: [{ durationMinutesAtRequest: 60 }],
+    });
+    prismaMock.user.findMany.mockResolvedValue([]);
+    prismaMock.appointment.findMany.mockResolvedValue([]);
+
+    const result = await appointmentsService.getAvailability('client-id', {
+      quoteRequestId: 'quote-id',
+    });
+
+    expect(result.date).toBe('2026-06-08');
+    expect(result.slots[0]).toMatchObject({
+      startsAt: '2026-06-08T15:00:00.000Z',
+      sandboxUnassigned: true,
+    });
+    expect(prismaMock.mechanicAvailability.findMany).not.toHaveBeenCalled();
+  });
+
+  it('uses a Sandbox-only unassigned slot when real mechanics are busy', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-06-07T14:00:00.000Z'));
+    prismaMock.quoteRequest.findFirst.mockResolvedValue({
+      id: 'quote-id',
+      quotedPrice: new Prisma.Decimal('1000.00'),
+      services: [{ durationMinutesAtRequest: 60 }],
+    });
+    prismaMock.user.findMany.mockResolvedValue([{ id: 'mechanic-id' }]);
+    prismaMock.appointment.findMany.mockResolvedValue([
+      {
+        mechanicId: 'mechanic-id',
+        startsAt: new Date('2026-06-08T15:00:00.000Z'),
+        endsAt: new Date('2026-06-08T23:00:00.000Z'),
+      },
+    ]);
+    prismaMock.mechanicAvailability.findMany.mockResolvedValue([]);
+
+    const result = await appointmentsService.getAvailability('client-id', {
+      quoteRequestId: 'quote-id',
+    });
+
+    expect(result.date).toBe('2026-06-08');
+    expect(result.slots[0]).toMatchObject({
+      startsAt: '2026-06-08T15:00:00.000Z',
+      sandboxUnassigned: true,
+    });
+  });
+
+  it('does not offer unassigned slots outside PayPal Sandbox', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-06-07T14:00:00.000Z'));
+    paypalMock.isSandbox.mockReturnValue(false);
+    prismaMock.quoteRequest.findFirst.mockResolvedValue({
+      id: 'quote-id',
+      quotedPrice: new Prisma.Decimal('1000.00'),
+      services: [{ durationMinutesAtRequest: 60 }],
+    });
+    prismaMock.user.findMany.mockResolvedValue([]);
+
+    const result = await appointmentsService.getAvailability('client-id', {
+      quoteRequestId: 'quote-id',
+    });
+
+    expect(result.date).toBeNull();
+    expect(result.slots).toEqual([]);
+    expect(prismaMock.appointment.findMany).not.toHaveBeenCalled();
+  });
+
+  it('creates a Sandbox deposit order without assigning a mechanic when none exist', async () => {
+    const startsAt = new Date(Date.now() + 3 * 24 * 60 * 60 * 1000);
+    startsAt.setUTCHours(16, 0, 0, 0);
+    prismaMock.quoteRequest.findFirst.mockResolvedValue({
+      id: 'quote-id',
+      quotedPrice: new Prisma.Decimal('1000.00'),
+      vehicleId: 'vehicle-id',
+      client: { email: 'cliente@example.com' },
+      vehicle: { id: 'vehicle-id', make: 'Toyota', model: 'Corolla' },
+      services: [{ serviceId: 'service-id', durationMinutesAtRequest: 60 }],
+    });
+    prismaMock.appointment.findUnique.mockResolvedValue(null);
+    prismaMock.appointment.findFirst.mockResolvedValue(null);
+    prismaMock.user.findMany.mockResolvedValue([]);
+    prismaMock.appointment.create.mockResolvedValue({ id: 'appointment-id' });
+    prismaMock.appointmentPayment.create.mockImplementation(
+      ({ data }: { data: { amount: Prisma.Decimal } }) =>
+        Promise.resolve({ id: 'payment-id', amount: data.amount }),
+    );
+    prismaMock.appointmentPayment.update.mockResolvedValue({});
+    paypalMock.createOrder.mockResolvedValue('sandbox-order-id');
+    paypalMock.publicClientId.mockReturnValue('sandbox-client-id');
+
+    const result = await appointmentsService.create('client-id', {
+      quoteRequestId: 'quote-id',
+      startsAt: startsAt.toISOString(),
+    });
+
+    expect(result).toMatchObject({
+      appointmentId: 'appointment-id',
+      paypalOrderId: 'sandbox-order-id',
+      sandboxUnassigned: true,
+      amount: '200.00',
+    });
+    expect(prismaMock.appointment.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ mechanicId: null }),
+      }),
+    );
   });
 
   it('rejects direct booking requests beyond the 90-day window', async () => {

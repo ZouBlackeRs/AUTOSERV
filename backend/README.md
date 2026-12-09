@@ -136,7 +136,13 @@ features:
   verified with Resend. Email events are persisted in the database outbox and
   retried asynchronously.
 
-The appointment feature requires at least one account with the `MECHANIC` role.
+Real service appointments require an available account with the `MECHANIC`
+role. In PayPal Sandbox only, if no mechanic can take a slot, the system may
+offer a clearly labeled unassigned test slot so the deposit-payment flow can
+be verified. These test appointments have no assigned mechanic and are not
+ready for real service; overlapping unassigned test appointments are blocked.
+This fallback is enabled by default while PayPal uses Sandbox; set
+`APPOINTMENT_SANDBOX_NO_MECHANIC_ENABLED=false` to disable it.
 Until there is a UI to manage work shifts and absences, mechanics are treated
 as available during the shop's general opening hours except for explicit
 unavailable blocks in `MechanicAvailability`.

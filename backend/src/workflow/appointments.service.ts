@@ -243,7 +243,8 @@ export class AppointmentsService {
     const quote = await this.getAcceptedQuote(this.prisma, clientId, query.quoteRequestId);
     const durationMinutes = this.getDurationMinutes(quote);
     const mechanicIds = await this.getMechanicIds(this.prisma);
-    if (mechanicIds.length === 0) {
+    const sandboxUnassignedEnabled = this.sandboxUnassignedEnabled();
+    if (mechanicIds.length === 0 && !sandboxUnassignedEnabled) {
       return {
         date: query.date ?? null,
         timeZone: TIME_ZONE,
@@ -256,38 +257,55 @@ export class AppointmentsService {
     const rangeEnd = localDateTimeToUtc(addLocalDays(lastDate, 1), 0);
     const now = new Date();
     const [appointments, timeOff] = await Promise.all([
-      this.prisma.appointment.findMany({
-        where: {
-          mechanicId: { in: mechanicIds },
-          startsAt: { lt: rangeEnd },
-          endsAt: { gt: rangeStart },
-          OR: [
-            { status: AppointmentStatus.REQUESTED },
-            { status: AppointmentStatus.CONFIRMED },
-            {
-              status: AppointmentStatus.PENDING_PAYMENT,
-              OR: [
-                { holdExpiresAt: { gt: now } },
+      mechanicIds.length > 0 || sandboxUnassignedEnabled
+        ? this.prisma.appointment.findMany({
+            where: {
+              AND: [
                 {
-                  payments: {
-                    some: { status: DepositPaymentStatus.CAPTURING },
-                  },
+                  OR: [
+                    ...(mechanicIds.length > 0
+                      ? [{ mechanicId: { in: mechanicIds } }]
+                      : []),
+                    ...(sandboxUnassignedEnabled ? [{ mechanicId: null }] : []),
+                  ],
+                },
+                {
+                  OR: [
+                    { status: AppointmentStatus.REQUESTED },
+                    { status: AppointmentStatus.CONFIRMED },
+                    {
+                      status: AppointmentStatus.PENDING_PAYMENT,
+                      OR: [
+                        { holdExpiresAt: { gt: now } },
+                        {
+                          payments: {
+                            some: {
+                              status: DepositPaymentStatus.CAPTURING,
+                            },
+                          },
+                        },
+                      ],
+                    },
+                  ],
                 },
               ],
+              startsAt: { lt: rangeEnd },
+              endsAt: { gt: rangeStart },
             },
-          ],
-        },
-        select: { mechanicId: true, startsAt: true, endsAt: true },
-      }),
-      this.prisma.mechanicAvailability.findMany({
-        where: {
-          mechanicId: { in: mechanicIds },
-          available: false,
-          startsAt: { lt: rangeEnd },
-          endsAt: { gt: rangeStart },
-        },
-        select: { mechanicId: true, startsAt: true, endsAt: true },
-      }),
+            select: { mechanicId: true, startsAt: true, endsAt: true },
+          })
+        : Promise.resolve([]),
+      mechanicIds.length > 0
+        ? this.prisma.mechanicAvailability.findMany({
+            where: {
+              mechanicId: { in: mechanicIds },
+              available: false,
+              startsAt: { lt: rangeEnd },
+              endsAt: { gt: rangeStart },
+            },
+            select: { mechanicId: true, startsAt: true, endsAt: true },
+          })
+        : Promise.resolve([]),
     ]);
 
     const searchDays = query.date ? 1 : 91;
@@ -304,27 +322,47 @@ export class AppointmentsService {
       const dayTimeOff = timeOff.filter(
         (interval) => interval.startsAt < dayEnd && interval.endsAt > dayStart,
       );
-      const slots: { startsAt: string; endsAt: string; label: string }[] = [];
+      const slots: {
+        startsAt: string;
+        endsAt: string;
+        label: string;
+        sandboxUnassigned: boolean;
+      }[] = [];
       for (
         let startMinute = hours.opensAt;
         startMinute + durationMinutes <= hours.closesAt;
         startMinute += SLOT_STEP_MINUTES
       ) {
         const startsAt = localDateTimeToUtc(date, startMinute);
-        const endsAt = new Date(startsAt.getTime() + durationMinutes * 60_000);
+        const endsAt = new Date(
+          startsAt.getTime() + durationMinutes * 60_000,
+        );
         if (startsAt <= now) continue;
-        const available = this.firstAvailableMechanic(
+        const availableMechanic = this.firstAvailableMechanic(
           mechanicIds,
           startsAt,
           endsAt,
           dayAppointments,
           dayTimeOff,
         );
-        if (!available) continue;
+        const unassignedSlotTaken = dayAppointments.some(
+          (interval) =>
+            interval.mechanicId === null &&
+            interval.startsAt < endsAt &&
+            interval.endsAt > startsAt,
+        );
+        const sandboxUnassigned = !availableMechanic;
+        if (
+          sandboxUnassigned &&
+          (!sandboxUnassignedEnabled || unassignedSlotTaken)
+        ) {
+          continue;
+        }
         slots.push({
           startsAt: startsAt.toISOString(),
           endsAt: endsAt.toISOString(),
           label: formatSlot(startsAt),
+          sandboxUnassigned,
         });
       }
 
@@ -373,9 +411,7 @@ export class AppointmentsService {
           data.quoteRequestId,
         );
         const durationMinutes = this.getDurationMinutes(quote);
-        const endsAt = new Date(
-          startsAt.getTime() + durationMinutes * 60_000,
-        );
+        const endsAt = new Date(startsAt.getTime() + durationMinutes * 60_000);
         if (
           !isWithinStoreHours(startsAt, endsAt) ||
           zonedParts(startsAt).minute % SLOT_STEP_MINUTES !== 0
@@ -436,18 +472,21 @@ export class AppointmentsService {
         }
 
         const mechanicIds = await this.getMechanicIds(tx);
-        if (mechanicIds.length === 0) {
+        const sandboxUnassignedEnabled = this.sandboxUnassignedEnabled();
+        if (mechanicIds.length === 0 && !sandboxUnassignedEnabled) {
           throw new ConflictException(
             'No hay mecánicos registrados para atender citas.',
           );
         }
-        await tx.$queryRaw<Array<{ id: string }>>(Prisma.sql`
-          SELECT \`id\`
-          FROM \`User\`
-          WHERE \`id\` IN (${Prisma.join(mechanicIds)})
-          ORDER BY \`id\`
-          FOR UPDATE
-        `);
+        if (mechanicIds.length > 0) {
+          await tx.$queryRaw<Array<{ id: string }>>(Prisma.sql`
+            SELECT \`id\`
+            FROM \`User\`
+            WHERE \`id\` IN (${Prisma.join(mechanicIds)})
+            ORDER BY \`id\`
+            FOR UPDATE
+          `);
+        }
 
         if (
           existing?.status === AppointmentStatus.PENDING_PAYMENT &&
@@ -468,18 +507,64 @@ export class AppointmentsService {
           });
         }
 
-        const availableMechanicId = await this.getAvailableMechanic(
-          tx,
-          mechanicIds,
-          startsAt,
-          endsAt,
-          now,
-          existing?.id,
-        );
-        if (!availableMechanicId) {
-          throw new ConflictException(
-            'Ese horario acaba de ocuparse. Elige otro horario disponible.',
+        let availableMechanicId: string | null = null;
+        if (mechanicIds.length > 0) {
+          availableMechanicId = await this.getAvailableMechanic(
+            tx,
+            mechanicIds,
+            startsAt,
+            endsAt,
+            now,
+            existing?.id,
           );
+        }
+        let sandboxUnassignedBooking = false;
+        if (!availableMechanicId) {
+          if (!sandboxUnassignedEnabled) {
+            throw new ConflictException(
+              'Ese horario acaba de ocuparse. Elige otro horario disponible.',
+            );
+          }
+          await tx.$queryRaw<Array<{ id: string }>>(Prisma.sql`
+            SELECT \`id\`
+            FROM \`QuoteRequest\`
+            ORDER BY \`id\`
+            LIMIT 1
+            FOR UPDATE
+          `);
+          const overlappingUnassignedAppointment =
+            await tx.appointment.findFirst({
+              where: {
+                ...(existing ? { id: { not: existing.id } } : {}),
+                mechanicId: null,
+                startsAt: { lt: endsAt },
+                endsAt: { gt: startsAt },
+                OR: [
+                  { status: AppointmentStatus.REQUESTED },
+                  { status: AppointmentStatus.CONFIRMED },
+                  {
+                    status: AppointmentStatus.PENDING_PAYMENT,
+                    OR: [
+                      { holdExpiresAt: { gt: now } },
+                      {
+                        payments: {
+                          some: {
+                            status: DepositPaymentStatus.CAPTURING,
+                          },
+                        },
+                      },
+                    ],
+                  },
+                ],
+              },
+              select: { id: true },
+            });
+          if (overlappingUnassignedAppointment) {
+            throw new ConflictException(
+              'Ese horario de prueba acaba de ocuparse. Elige otra hora disponible.',
+            );
+          }
+          sandboxUnassignedBooking = true;
         }
 
         const paymentAmount = new Prisma.Decimal(
@@ -542,6 +627,7 @@ export class AppointmentsService {
           holdExpiresAt,
           vehicle: quote.vehicle,
           clientEmail: quote.client.email,
+          sandboxUnassigned: sandboxUnassignedBooking,
         };
       },
       { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted },
@@ -572,6 +658,7 @@ export class AppointmentsService {
       currency: 'MXN',
       holdExpiresAt: booking.holdExpiresAt.toISOString(),
       startsAt: startsAt.toISOString(),
+      sandboxUnassigned: booking.sandboxUnassigned,
       vehicle: booking.vehicle,
     };
   }
@@ -955,6 +1042,14 @@ export class AppointmentsService {
       orderBy: { id: 'asc' },
     });
     return mechanics.map(({ id }) => id);
+  }
+
+  private sandboxUnassignedEnabled(): boolean {
+    return (
+      this.paypal.isSandbox() &&
+      this.config.get<string>('APPOINTMENT_SANDBOX_NO_MECHANIC_ENABLED') !==
+        'false'
+    );
   }
 
   private async getAvailableMechanic(
