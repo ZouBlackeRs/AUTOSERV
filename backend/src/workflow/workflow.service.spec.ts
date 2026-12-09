@@ -16,6 +16,9 @@ describe('WorkflowService', () => {
     },
     quoteRequest: {
       create: vi.fn(),
+      findMany: vi.fn(),
+      findFirst: vi.fn(),
+      updateMany: vi.fn(),
     },
   };
   const notificationsMock = {
@@ -101,5 +104,58 @@ describe('WorkflowService', () => {
         }),
       }),
     );
+  });
+
+  it('automatically quotes eligible pending requests using their saved catalog prices', async () => {
+    prismaMock.quoteRequest.findMany.mockResolvedValue([{ id: 'quote-id' }]);
+    prismaMock.quoteRequest.findFirst.mockResolvedValue({
+      id: 'quote-id',
+      client: { email: 'cliente@example.com' },
+      vehicle: { make: 'Toyota', model: 'Corolla' },
+      services: [
+        { basePriceAtRequest: 450 },
+        { basePriceAtRequest: 125.5 },
+      ],
+    });
+    prismaMock.quoteRequest.updateMany.mockResolvedValue({ count: 1 });
+
+    await expect(workflowService.processPendingQuotes()).resolves.toBe(1);
+
+    expect(prismaMock.quoteRequest.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          status: 'PENDING',
+          createdAt: { lte: expect.any(Date) },
+        }),
+        take: 50,
+      }),
+    );
+    const update = prismaMock.quoteRequest.updateMany.mock.calls[0][0];
+    expect(update.data.status).toBe('QUOTED');
+    expect(update.data.quotedPrice.toFixed(2)).toBe('575.50');
+    expect(update.data.adminNotes).toContain('apartado del 20 %');
+    expect(notificationsMock.enqueue).toHaveBeenCalledWith(
+      prismaMock,
+      expect.objectContaining({
+        eventKey: 'quote:offered:quote-id',
+        recipient: 'cliente@example.com',
+        subject: 'Tu cotización automática de AutoServ está lista',
+      }),
+    );
+  });
+
+  it('does not send an automatic quote if another request changed its status first', async () => {
+    prismaMock.quoteRequest.findMany.mockResolvedValue([{ id: 'quote-id' }]);
+    prismaMock.quoteRequest.findFirst.mockResolvedValue({
+      id: 'quote-id',
+      client: { email: 'cliente@example.com' },
+      vehicle: { make: 'Toyota', model: 'Corolla' },
+      services: [{ basePriceAtRequest: 450 }],
+    });
+    prismaMock.quoteRequest.updateMany.mockResolvedValue({ count: 0 });
+
+    await expect(workflowService.processPendingQuotes()).resolves.toBe(0);
+
+    expect(notificationsMock.enqueue).not.toHaveBeenCalled();
   });
 });

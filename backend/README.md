@@ -48,11 +48,20 @@ password in source control or send it through chat.
 
 The administrator area is available after signing in with an `ADMIN` account.
 Client registrations go to the client area, where they can register a vehicle,
-request a quote for catalog services, and accept or decline an administrator's
-quote. The administrator manages service names, descriptions, reference prices,
-and availability, and responds to pending requests. Catalog prices are
-illustrative MXN starting prices; validate them against the shop's real costs
-and local market before treating them as final.
+request a quote for catalog services, and accept or decline a quote. Requests
+that remain pending for 30 seconds are automatically changed to `QUOTED` using
+the sum of the selected services' catalog-price snapshots captured at request
+time. The backend checks for eligible requests every five seconds, so the
+transition can occur up to five seconds after the 30-second threshold. Existing
+pending requests are also processed when the backend starts if they have
+already passed that threshold. The customer must still accept or decline the
+quote; this automation does not authorize a booking or charge a payment.
+
+The 20% deposit is requested only after the customer accepts the quote and
+reserves an appointment, through PayPal Sandbox. The administrator manages
+service names, descriptions, reference prices, and availability. Catalog prices
+are illustrative MXN starting prices; validate them against the shop's real
+costs and local market before treating them as final.
 
 ## Authentication API
 

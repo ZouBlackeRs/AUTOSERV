@@ -2,7 +2,10 @@ import {
   BadRequestException,
   ConflictException,
   Injectable,
+  Logger,
   NotFoundException,
+  type OnModuleDestroy,
+  type OnModuleInit,
 } from '@nestjs/common';
 import { Prisma, QuoteStatus } from '@prisma/client';
 import { PrismaService } from '../database/prisma.service.js';
@@ -13,11 +16,117 @@ import { CreateVehicleDto } from './dto/create-vehicle.dto.js';
 import { OfferQuoteDto } from './dto/offer-quote.dto.js';
 
 @Injectable()
-export class WorkflowService {
+export class WorkflowService implements OnModuleInit, OnModuleDestroy {
+  private readonly logger = new Logger(WorkflowService.name);
+  private autoQuoteTimer: NodeJS.Timeout | undefined;
+  private isProcessingAutoQuotes = false;
+  private readonly autoQuoteDelayMs = 30_000;
+  private readonly autoQuotePollMs = 5_000;
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly notifications: NotificationsService,
   ) {}
+
+  onModuleInit(): void {
+    this.autoQuoteTimer = setInterval(() => {
+      void this.processPendingQuotes().catch((error: unknown) => {
+        this.logger.error(
+          'Falló el procesamiento automático de cotizaciones pendientes.',
+          error instanceof Error ? error.stack : String(error),
+        );
+      });
+    }, this.autoQuotePollMs);
+    this.autoQuoteTimer.unref();
+    void this.processPendingQuotes().catch((error: unknown) => {
+      this.logger.error(
+        'Falló el procesamiento inicial de cotizaciones pendientes.',
+        error instanceof Error ? error.stack : String(error),
+      );
+    });
+  }
+
+  onModuleDestroy(): void {
+    if (this.autoQuoteTimer) clearInterval(this.autoQuoteTimer);
+  }
+
+  async processPendingQuotes(): Promise<number> {
+    if (this.isProcessingAutoQuotes) return 0;
+    this.isProcessingAutoQuotes = true;
+
+    try {
+      const eligibleBefore = new Date(Date.now() - this.autoQuoteDelayMs);
+      const pendingQuotes = await this.prisma.quoteRequest.findMany({
+        where: {
+          status: QuoteStatus.PENDING,
+          createdAt: { lte: eligibleBefore },
+        },
+        select: { id: true },
+        orderBy: { createdAt: 'asc' },
+        take: 50,
+      });
+
+      let quotedCount = 0;
+      for (const { id } of pendingQuotes) {
+        const wasQuoted = await this.prisma.$transaction(async (tx) => {
+          const quote = await tx.quoteRequest.findFirst({
+            where: {
+              id,
+              status: QuoteStatus.PENDING,
+              createdAt: { lte: eligibleBefore },
+            },
+            include: {
+              client: { select: { email: true } },
+              vehicle: { select: { make: true, model: true } },
+              services: { select: { basePriceAtRequest: true } },
+            },
+          });
+          if (!quote || quote.services.length === 0) return false;
+
+          const quotedPrice = quote.services.reduce(
+            (total, service) =>
+              total.add(service.basePriceAtRequest),
+            new Prisma.Decimal(0),
+          );
+          if (quotedPrice.lessThanOrEqualTo(0)) return false;
+
+          const updated = await tx.quoteRequest.updateMany({
+            where: {
+              id,
+              status: QuoteStatus.PENDING,
+              createdAt: { lte: eligibleBefore },
+            },
+            data: {
+              status: QuoteStatus.QUOTED,
+              quotedPrice,
+              adminNotes:
+                'Cotización automática calculada con la suma de los precios de referencia de los servicios seleccionados. El apartado del 20 % solo se solicita al reservar una cita después de aceptar esta cotización.',
+            },
+          });
+          if (updated.count !== 1) return false;
+
+          await this.notifications.enqueue(tx, {
+            eventKey: `quote:offered:${quote.id}`,
+            recipient: quote.client.email,
+            subject: 'Tu cotización automática de AutoServ está lista',
+            textBody: [
+              `Tu cotización para ${quote.vehicle.make} ${quote.vehicle.model} se generó automáticamente.`,
+              `Importe de referencia: $${quotedPrice.toFixed(2)} MXN.`,
+              'El importe se calculó sumando los precios de referencia guardados cuando solicitaste los servicios.',
+              'Revisa la cotización y acéptala o recházala desde tu cuenta. Si la aceptas y reservas una cita, se solicitará un apartado del 20 % mediante PayPal Sandbox.',
+            ].join('\n'),
+          });
+          return true;
+        });
+
+        if (wasQuoted) quotedCount += 1;
+      }
+
+      return quotedCount;
+    } finally {
+      this.isProcessingAutoQuotes = false;
+    }
+  }
 
   listActiveServices() {
     return this.prisma.service.findMany({
@@ -202,7 +311,8 @@ export class WorkflowService {
         subject: 'Recibimos tu solicitud de cotización',
         textBody: [
           `Recibimos tu solicitud para ${vehicle.make} ${vehicle.model}.`,
-          'El equipo de AutoServ revisará los detalles y enviará una cotización a tu cuenta.',
+          'En 30 segundos se generará una cotización automática sumando los precios de referencia de los servicios seleccionados.',
+          'No se realiza ningún cobro por solicitar la cotización. El apartado del 20 % solo se solicita si aceptas la cotización y reservas una cita.',
         ].join('\n'),
       });
       return quote;

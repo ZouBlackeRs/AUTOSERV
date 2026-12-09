@@ -163,6 +163,8 @@ function Account() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isLoggingOut, setIsLoggingOut] = useState(false);
   const navigate = useNavigate();
+  const userRole = user?.role;
+  const hasPendingQuotes = quotes.some((quote) => quote.status === "PENDING");
 
   const loadRoleData = useCallback(async (role: UserRole) => {
     if (role === "ADMIN") {
@@ -215,6 +217,60 @@ function Account() {
       active = false;
     };
   }, [loadRoleData, navigate]);
+
+  useEffect(() => {
+    if (
+      (userRole !== "CLIENT" && userRole !== "ADMIN") ||
+      !hasPendingQuotes
+    ) {
+      return;
+    }
+
+    let active = true;
+    let requestInFlight = false;
+    const quotesPath =
+      userRole === "ADMIN" ? "/quotes/manage" : "/quotes/mine";
+    const timer = window.setInterval(() => {
+      if (requestInFlight) return;
+      requestInFlight = true;
+      void apiRequest(quotesPath)
+        .then((result) => {
+          if (active) {
+            const refreshedQuotes = parseList(
+              result,
+              isQuote,
+              "las cotizaciones",
+            );
+            setQuotes(refreshedQuotes);
+            if (
+              userRole === "CLIENT" &&
+              refreshedQuotes.every((quote) => quote.status !== "PENDING")
+            ) {
+              setMessage(
+                "Tu cotización automática ya está lista. Revisa el importe y decide si la aceptas o rechazas.",
+              );
+            }
+          }
+        })
+        .catch((error: unknown) => {
+          if (active) {
+            setMessage(
+              error instanceof Error
+                ? error.message
+                : "No se pudo actualizar el estado de tus cotizaciones.",
+            );
+          }
+        })
+        .finally(() => {
+          requestInFlight = false;
+        });
+    }, 5_000);
+
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [hasPendingQuotes, userRole]);
 
   async function refreshData() {
     if (user) await loadRoleData(user.role);
@@ -288,7 +344,7 @@ function Account() {
       form.reset();
       setSelectedServices([]);
       setMessage(
-        "Solicitud enviada. No se realiza un cobro por cotizar. Cuando el administrador prepare y aceptes la cotización, podrás elegir un horario y pagar el apartado del 20 % con PayPal Sandbox.",
+        "Solicitud enviada. Al cumplirse 30 segundos se generará automáticamente una cotización con la suma de los precios de referencia de los servicios elegidos; el estado puede tardar hasta 5 segundos adicionales en actualizarse. No se cobra por cotizar: el apartado del 20 % se paga solo si aceptas y reservas una cita con PayPal Sandbox.",
       );
     } catch (error) {
       setMessage(
